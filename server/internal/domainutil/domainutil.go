@@ -24,7 +24,7 @@ type DomainInput struct {
 // Normalized 是规范化后的域名。
 type Normalized struct {
 	Position int
-	URL      string // 规范化后的 https URL（去尾斜杠、host 小写）
+	URL      string // 规范化后的 https URL（host 小写；渠道独立配置可带路径）
 	Host     string
 	Enabled  bool
 }
@@ -41,6 +41,16 @@ func (e *ValidationError) Error() string {
 // Validate 校验并规范化一组域名。返回按 position 升序的规范化清单。
 // 不做网络探测（探测在 service 层异步做，不通也允许保存但告警）——本函数只做静态规则。
 func Validate(inputs []DomainInput) ([]Normalized, error) {
+	return validate(inputs, false)
+}
+
+// ValidateChannelURLs 沿用域名校验规则，但为子渠道独立配置保留完整路径、query 与 fragment。
+// 品牌默认域名、上架包仍使用 Validate 的纯域名语义。
+func ValidateChannelURLs(inputs []DomainInput) ([]Normalized, error) {
+	return validate(inputs, true)
+}
+
+func validate(inputs []DomainInput, keepURL bool) ([]Normalized, error) {
 	ve := &ValidationError{}
 
 	if len(inputs) == 0 {
@@ -64,7 +74,7 @@ func Validate(inputs []DomainInput) ([]Normalized, error) {
 			continue
 		}
 
-		n, err := normalizeOne(raw)
+		n, err := normalizeOne(raw, keepURL)
 		if err != nil {
 			ve.Issues = append(ve.Issues, fmt.Sprintf("%s(%s): %v", label, raw, err))
 			continue
@@ -105,7 +115,7 @@ func Validate(inputs []DomainInput) ([]Normalized, error) {
 }
 
 // normalizeOne 校验并规范化单个 URL。
-func normalizeOne(raw string) (Normalized, error) {
+func normalizeOne(raw string, keepURL bool) (Normalized, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return Normalized{}, fmt.Errorf("不是合法 URL: %w", err)
@@ -121,12 +131,19 @@ func normalizeOne(raw string) (Normalized, error) {
 	if !IsPlausibleHost(host) {
 		return Normalized{}, fmt.Errorf("域名 %q 非法或不可解析格式", host)
 	}
-	// 规范化：host 小写、去掉末尾斜杠、丢弃 query/fragment（域名清单只保留 scheme+host[:port]）。
-	port := u.Port()
+	// 仅规范化 host；渠道 URL 的路径大小写、转义与非根路径尾斜杠均有业务含义。
 	normHost := strings.ToLower(host)
-	rebuilt := "https://" + normHost
-	if port != "" {
-		rebuilt += ":" + port
+	normalized := &url.URL{Scheme: "https", Host: strings.ToLower(u.Host)}
+	if keepURL {
+		if u.Path != "/" {
+			normalized.Path, normalized.RawPath = u.Path, u.RawPath
+		}
+		normalized.RawQuery, normalized.ForceQuery = u.RawQuery, u.ForceQuery
+		normalized.Fragment, normalized.RawFragment = u.Fragment, u.RawFragment
+	}
+	rebuilt := normalized.String()
+	if len(rebuilt) > 255 {
+		return Normalized{}, fmt.Errorf("URL 不能超过 255 字符")
 	}
 	return Normalized{URL: rebuilt, Host: normHost}, nil
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/hybrid-app/server/internal/domainutil"
@@ -74,7 +75,7 @@ func (s *Service) SetChannelDomains(ctx context.Context, channelID uint64, inher
 		return &SetDomainsResult{Domains: eff}, nil
 	}
 
-	normalized, err := domainutil.Validate(inputs)
+	normalized, err := domainutil.ValidateChannelURLs(inputs)
 	if err != nil {
 		return nil, &Error{Code: http.StatusBadRequest, Message: "域名校验失败: " + err.Error()}
 	}
@@ -156,8 +157,15 @@ func (s *Service) probeAll(ctx context.Context, urls []string) []ProbeResult {
 // probeOne 探测单个域名的健康端点。可达但非 200 也记录，便于前端红色告警。
 func probeOne(ctx context.Context, client *http.Client, baseURL, probePath string) ProbeResult {
 	start := time.Now()
-	url := baseURL + probePath
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	target, err := url.Parse(baseURL)
+	if err != nil {
+		return ProbeResult{URL: baseURL, OK: false, Note: "构造请求失败: " + err.Error()}
+	}
+	// 健康端点属于站点根目录，不能接到渠道的落地页路径或 query 后。
+	target.Path, target.RawPath = probePath, ""
+	target.RawQuery, target.Fragment, target.RawFragment = "", "", ""
+	target.ForceQuery = false
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
 		return ProbeResult{URL: baseURL, OK: false, Note: "构造请求失败: " + err.Error()}
 	}

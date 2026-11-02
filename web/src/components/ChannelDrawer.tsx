@@ -536,6 +536,9 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
                   onChange={(next) => set('domains', next)}
                   disabled={!canEditDomain}
                 />
+                <div className="text-[11.5px] text-muted mb-2">
+                  支持带路径的 HTTPS URL，如 https://www.bingoplus.com/gc/strategy-user，保存后保留路径。
+                </div>
                 {errOf('domains') && (
                   <div className="text-[12px] text-down mb-2">{errOf('domains')}</div>
                 )}
@@ -549,7 +552,7 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
               <InfoIcon className="w-[17px] h-[17px] flex-none mt-0.5" style={{ color: 'var(--brand)' }} />
               <div>
                 APK 启动按 <b>主 → 备用</b> 顺序探测，命中后加载{' '}
-                <span className="mono">https://域名/?palcode=…</span>。只有<b>确认域名故障</b>才切换；本机断网只提示「网络异常」<b>不乱换</b>。域名可在后台随时热更，已安装包下次启动生效，无需重新打包。
+                配置的完整 URL（保留路径并附加 <span className="mono">palcode</span> 参数）。只有<b>确认域名故障</b>才切换；本机断网只提示「网络异常」<b>不乱换</b>。域名可在后台随时热更；支持路径的 APK 下次启动即可生效。
               </div>
             </Note>
           </div>

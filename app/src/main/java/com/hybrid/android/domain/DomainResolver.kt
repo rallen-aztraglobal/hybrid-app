@@ -11,6 +11,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** STEP0 本机网络闸门，抽成接口以便测试替身。 */
 fun interface NetworkGate {
@@ -66,13 +67,25 @@ class DomainResolver(
         Log.d(tag, "STEP1 候选域名(${selection.domains.size}): ${selection.domains}")
 
         // STEP2：主域名优先——先探主，命中即用；主挂才让备用并发 failover。
-        // 探测打根路径「/」（= WebView 实际加载的 domain/），不依赖 /healthz——
+        // 探测站点根路径「/」，加载时使用配置的完整 URL（可带落地页路径），不依赖 /healthz——
         // 内容域名是第三方站，不保证有 /healthz（如 baidu.com/healthz=404 会被误判不可用）。
         val hit = probePreferPrimary(selection.domains, "/")
         if (hit != null) {
-            val url = "$hit/?palcode=$palCode"
+            val target = hit.toHttpUrl()
+            val url = target.newBuilder()
+                .apply {
+                    // OkHttp 按编码后的名称删除；先按解码值识别，再移除每种原始写法。
+                    target.encodedQuery?.split('&')?.forEachIndexed { index, parameter ->
+                        if (target.queryParameterName(index) == "palcode") {
+                            removeAllEncodedQueryParameters(parameter.substringBefore('='))
+                        }
+                    }
+                }
+                .addQueryParameter("palcode", palCode)
+                .build()
+                .toString()
             Log.d(tag, "STEP2 命中 $hit → 加载 $url")
-            return@withContext ResolveResult.Loadable(url, hit)
+            return@withContext ResolveResult.Loadable(url, domainOrigin(hit))
         }
 
         // STEP3：清单耗尽 → 中立探针裁决 A / B。

@@ -75,7 +75,7 @@ data class DomainConfig(
             val arr = json.optJSONArray("domains") ?: return null
             val domains = (0 until arr.length())
                 .mapNotNull { arr.optString(it, null)?.trim()?.takeIf(String::isNotEmpty) }
-                .map { it.trimEnd('/') }
+                .map(::normalizeDomainUrl)
                 .distinct()
             if (domains.isEmpty()) return null
             // APK 端再防一道：线上一律 https，过滤非 https（即便后台校验也兜一层，见 01 §5.7）。
@@ -113,7 +113,7 @@ data class BootstrapConfig(
             val arr = json.optJSONArray("defaultDomains") ?: JSONArray()
             val domains = (0 until arr.length())
                 .mapNotNull { arr.optString(it, null)?.trim()?.takeIf(String::isNotEmpty) }
-                .map { it.trimEnd('/') }
+                .map(::normalizeDomainUrl)
             BootstrapConfig(
                 brand = json.optString("brand", ""),
                 appId = json.optString("appId", ""),

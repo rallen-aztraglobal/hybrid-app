@@ -132,7 +132,7 @@ func TestRenderManifestWritesBootstrapAndCSV(t *testing.T) {
 		BrandDomains: []string{"https://arenaplus.ph", "https://ap-backup.net"},
 		Channels: []manifest.Channel{
 			{Flavor: "ap01018", ApplicationId: "com.arenaplus.ap01018", PalCode: "111", AppName: "ArenaPlus", UseBrandDomains: true, ResZipURL: "x"},
-			{Flavor: "ap01034", ApplicationId: "com.arenaplus.ap01034", PalCode: "222", AppName: "Arena Plus", UseBrandDomains: false, Domains: []string{"https://special.ph"}},
+			{Flavor: "ap01034", ApplicationId: "com.arenaplus.ap01034", PalCode: "222", AppName: "Arena Plus", UseBrandDomains: false, Domains: []string{"https://special.ph/gc/strategy-user"}},
 		},
 	}
 	src := &fixtureSource{m: m, zip: makeZip(t, map[string]string{"mipmap-mdpi/ic_launcher.png": "m"})}
@@ -171,7 +171,7 @@ func TestRenderManifestWritesBootstrapAndCSV(t *testing.T) {
 	// bootstrap.json：ap01034 用覆盖域名。
 	var bs2 manifest.Bootstrap
 	readJSON(t, r.FlavorBootstrap("ap", "ap01034"), &bs2)
-	if len(bs2.DefaultDomains) != 1 || bs2.DefaultDomains[0] != "https://special.ph" {
+	if len(bs2.DefaultDomains) != 1 || bs2.DefaultDomains[0] != "https://special.ph/gc/strategy-user" {
 		t.Errorf("ap01034 应用覆盖域名: %+v", bs2.DefaultDomains)
 	}
 

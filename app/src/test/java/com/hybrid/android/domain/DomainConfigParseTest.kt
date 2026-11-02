@@ -54,6 +54,19 @@ class DomainConfigParseTest {
     }
 
     @Test
+    fun `运行时缓存和bootstrap保留落地页路径及尾斜杠`() {
+        val urls = listOf(
+            "https://www.bingoplus.com/gc/strategy-user",
+            "https://example.com/GC/User/?source=app#guide",
+        )
+        val array = urls.joinToString(",") { "\"$it\"" }
+        val config = DomainConfig.parse("""{"domains":[$array]}""")!!
+        assertEquals(urls, config.domains)
+        assertEquals(urls, DomainConfig.parse(config.toJson())!!.domains)
+        assertEquals(urls, BootstrapConfig.parse("""{"defaultDomains":[$array]}""")!!.defaultDomains)
+    }
+
+    @Test
     fun `最多保留 4 个域名`() {
         val body = """{"domains":["https://1.com","https://2.com","https://3.com","https://4.com","https://5.com"]}"""
         val cfg = DomainConfig.parse(body)!!

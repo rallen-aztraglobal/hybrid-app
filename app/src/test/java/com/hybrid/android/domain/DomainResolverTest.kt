@@ -1,6 +1,7 @@
 package com.hybrid.android.domain
 
 import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -102,6 +103,43 @@ class DomainResolverTest {
         r as ResolveResult.Loadable
         assertEquals("https://main.com", r.domain)
         assertEquals("https://main.com/?palcode=palX", r.url)
+    }
+
+    @Test
+    fun `自定义URL保留路径并在原地址添加palcode 同源域名不含路径`() = runTest {
+        for ((target, expected) in listOf(
+            "https://www.bingoplus.com/gc/strategy-user" to "https://www.bingoplus.com/gc/strategy-user?palcode=palX",
+            "https://www.bingoplus.com/GC/Strategy-User/" to "https://www.bingoplus.com/GC/Strategy-User/?palcode=palX",
+            "https://www.bingoplus.com/gc/user%2Fvip?source=app&palcode=old#guide" to "https://www.bingoplus.com/gc/user%2Fvip?source=app&palcode=palX#guide",
+        )) {
+            val config = DomainConfig(listOf(target), "/healthz")
+            val prober = FakeProber(hitDomain = target, runtime = config)
+            val st = store()
+            val result = resolver(gate = true, prober = prober, store = st).resolve() as ResolveResult.Loadable
+            assertEquals(expected, result.url)
+            assertEquals("https://www.bingoplus.com", result.domain)
+            assertEquals(listOf(target), st.readCachedConfig()?.domains)
+        }
+    }
+
+    @Test
+    fun `替换全部编码及普通palcode并保留其它参数原始编码`() = runTest {
+        for (encodedName in listOf(
+            "%70alcode", "pal%63ode", "%70%61%6C%63%6F%64%65", "%70%61%6c%63%6f%64%65",
+        )) {
+            val target = "https://main.com/gc/user%2Fvip/?source=a%2Fb&$encodedName=old&palcode=older" +
+                "&$encodedName&source=other+value&%2570alcode=keep#guide?palcode=fragment"
+            val config = DomainConfig(listOf(target), "/healthz")
+            val prober = FakeProber(hitDomain = target, runtime = config)
+            val result = resolver(gate = true, prober = prober).resolve() as ResolveResult.Loadable
+
+            assertEquals(
+                "https://main.com/gc/user%2Fvip/?source=a%2Fb&source=other+value&%2570alcode=keep" +
+                    "&palcode=palX#guide?palcode=fragment",
+                result.url,
+            )
+            assertEquals(listOf("palX"), result.url.toHttpUrl().queryParameterValues("palcode"))
+        }
     }
 
     @Test

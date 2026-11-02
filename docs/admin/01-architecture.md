@@ -314,6 +314,8 @@ CREATE TABLE audit_log (
 - 必须 `https://`（`usesCleartextTraffic` 虽开着，但线上一律 https）；
 - 必须是合法域名 / 可解析；
 - 主域名必填，备用 0~3 个，去重；
+- 子渠道关闭域名继承后，可填写带路径的 HTTPS URL（如 `https://www.bingoplus.com/gc/strategy-user`），保存、回显、运行时配置及 CLI 兜底均保留路径、query 与 fragment；品牌默认域名与上架包维持纯域名语义。同 host 仍按重复域名处理。
+- 支持路径的渠道 APK 在完整 URL 上添加/替换 `palcode`，不额外添加路径斜杠；探测与同源判断使用站点根域名。旧版 APK 需要更新到包含此逻辑的版本，之后修改落地页 URL 可运行时生效。
 - 保存时**实时探测一次**，给出健康提示（不通也允许保存，但红色告警）；
 - 保存成功 → 触发重新生成 `/api/app/config` 的 CDN 静态快照。
 

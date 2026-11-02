@@ -127,7 +127,7 @@ export function validateChannel(
 ): FieldError[] {
   const errors = [...checkFormat(input, baseFlavor), ...checkUniqueness(input, existing, selfId)];
   if (!input.useBrandDomains) {
-    const de = validateDomains(input.domains ?? []);
+    const de = validateChannelDomains(input.domains ?? []);
     if (de.length) {
       errors.push({ field: 'domains', message: de[0] });
     }
@@ -176,6 +176,29 @@ export function validateDomains(domains: DomainEntry[]): string[] {
     seen.add(norm);
   }
 
+  return errors;
+}
+
+/** 子渠道独立 URL：保留路径，同时与后端的列宽、按 host 去重规则一致。 */
+export function validateChannelDomains(domains: DomainEntry[]): string[] {
+  const errors = validateDomains(domains);
+  if (errors.length) return errors;
+  const seenHosts = new Set<string>();
+  const encoder = new TextEncoder();
+  for (const domain of domains.filter((d) => d.url.trim())) {
+    const raw = domain.url.trim();
+    const parsed = new URL(raw);
+    const normalized = parsed.origin + (parsed.pathname === '/' ? '' : parsed.pathname) + parsed.search + parsed.hash;
+    // URL 会省略显式 :443、解析点路径；同时检查原始长度，避免后端保留它们时超出列宽。
+    if (Math.max(encoder.encode(raw).length, encoder.encode(normalized).length) > 255) {
+      const tag = domain.position === 0 ? '主域名' : `备用${domain.position}`;
+      errors.push(`${tag}：URL 不能超过 255 字节（含路径编码）`);
+    }
+    if (seenHosts.has(parsed.hostname)) {
+      errors.push(`域名重复：${parsed.hostname}（不同路径仍属于同一域名）`);
+    }
+    seenHosts.add(parsed.hostname);
+  }
   return errors;
 }
 
