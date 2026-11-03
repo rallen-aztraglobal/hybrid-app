@@ -218,6 +218,34 @@ func PackZip(files []GeneratedFile) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// ReplaceInZip 把 f 写入已有 res.zip：同路径条目被替换，其余条目原样保留；base 为空则只含 f。
+func ReplaceInZip(base []byte, f GeneratedFile) ([]byte, error) {
+	files := make([]GeneratedFile, 0, 32)
+	if len(base) > 0 {
+		zr, err := zip.NewReader(bytes.NewReader(base), int64(len(base)))
+		if err != nil {
+			return nil, fmt.Errorf("读取原 res.zip 失败: %w", err)
+		}
+		for _, e := range zr.File {
+			if e.FileInfo().IsDir() || e.Name == f.Path {
+				continue
+			}
+			rc, err := e.Open()
+			if err != nil {
+				return nil, fmt.Errorf("读取 zip 条目 %s 失败: %w", e.Name, err)
+			}
+			data, err := io.ReadAll(rc)
+			rc.Close()
+			if err != nil {
+				return nil, fmt.Errorf("读取 zip 条目 %s 失败: %w", e.Name, err)
+			}
+			files = append(files, GeneratedFile{Path: e.Name, Data: data})
+		}
+	}
+	files = append(files, f)
+	return PackZip(files)
+}
+
 // ---- 内部图像工具 ----
 
 func encodePNG(img image.Image) ([]byte, error) {

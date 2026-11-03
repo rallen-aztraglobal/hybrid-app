@@ -123,7 +123,8 @@ export function useSaveChannel() {
   return useMutation({
     mutationFn: ({ id, input }: { id?: string; input: ChannelInput }) =>
       id ? channelApi.update(id, input) : channelApi.create(input),
-    onSuccess: () => {
+    // onSettled：图片上传失败时基本信息其实已落库，也要刷新列表。
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: qk.channels });
       void qc.invalidateQueries({ queryKey: qk.brands });
     },

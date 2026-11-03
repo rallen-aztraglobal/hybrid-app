@@ -1376,7 +1376,8 @@ export const usersApi = {
 
 /**
  * 渠道副作用：域名覆盖 + 图标 + splash。后端把它们拆成独立端点，这里串起来。
- * 每步独立容错：单步失败仅 console 警告，不让整次保存回滚（基本信息已落库）。
+ * 每步独立容错：单步失败不影响后续步骤（基本信息已落库）；但图标/splash 上传失败要如实报给用户，
+ * 否则抽屉照常关闭、重新打开仍是旧图，看起来像「换不掉」。
  */
 async function applyChannelSideEffects(id: string, input: ChannelInput): Promise<void> {
   // 域名：继承 → inheritBrand=true；覆盖 → 提交渠道级清单。
@@ -1395,12 +1396,13 @@ async function applyChannelSideEffects(id: string, input: ChannelInput): Promise
   } catch (err) {
     if (import.meta.env.DEV) console.warn('[api] 设置渠道域名失败:', (err as Error)?.message);
   }
+  const uploadErrors: string[] = [];
   // 图标主图：dataURL → multipart 上传（后端 fan-out 全密度）。
   if (input.iconMasterDataUrl?.startsWith('data:')) {
     try {
       await uploadDataUrl(`/channels/${id}/icon`, input.iconMasterDataUrl, 'icon.png');
     } catch (err) {
-      if (import.meta.env.DEV) console.warn('[api] 上传图标失败:', (err as Error)?.message);
+      uploadErrors.push(`图标上传失败：${(err as Error)?.message}`);
     }
   }
   // splash 源图。
@@ -1408,8 +1410,12 @@ async function applyChannelSideEffects(id: string, input: ChannelInput): Promise
     try {
       await uploadDataUrl(`/channels/${id}/splash`, input.splashDataUrl, 'splash.png');
     } catch (err) {
-      if (import.meta.env.DEV) console.warn('[api] 上传 splash 失败:', (err as Error)?.message);
+      uploadErrors.push(`启动图上传失败：${(err as Error)?.message}`);
     }
+  }
+  if (uploadErrors.length) {
+    // 用 422 而非原始状态码：5xx/404 会被 withFallback 当成「后端不可达」静默回退 mock，掩盖失败。
+    throw new ApiError(`基本信息已保存，但${uploadErrors.join('；')}`, 422);
   }
 }
 
@@ -1424,7 +1430,11 @@ async function uploadDataUrl(path: string, dataUrl: string, filename: string): P
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     body: fd,
   });
-  if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status);
+  if (!res.ok) {
+    if (res.status === 413) throw new ApiError('图片过大（HTTP 413）', res.status);
+    const body = (await res.json().catch(() => null)) as { message?: string } | null;
+    throw new ApiError(body?.message || `HTTP ${res.status}`, res.status);
+  }
 }
 
 // =========================================================================
