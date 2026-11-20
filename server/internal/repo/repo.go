@@ -380,6 +380,24 @@ func (r *Repo) UniqueConflicts(ctx context.Context, u UniqueCheck) ([]string, er
 	return conflicts, nil
 }
 
+// FindChannelByAfOneLinkHost 按 OneLink 子域名查占用它的渠道 flavor（跨品牌），excludeID>0 时排除自身。
+// 未被占用返回 ""。host 为空直接返回 ""（空串不参与唯一）。
+func (r *Repo) FindChannelByAfOneLinkHost(ctx context.Context, host string, excludeID uint64) (string, error) {
+	if host == "" {
+		return "", nil
+	}
+	q := r.db.WithContext(ctx).Model(&model.Channel{}).Where("af_onelink_host = ?", host)
+	if excludeID > 0 {
+		q = q.Where("id <> ?", excludeID)
+	}
+	var flavor string
+	err := q.Order("id asc").Limit(1).Pluck("flavor_name", &flavor).Error
+	if err != nil {
+		return "", fmt.Errorf("查询 OneLink 子域名占用失败: %w", err)
+	}
+	return flavor, nil
+}
+
 // ReplaceChannelDomains 事务性替换某渠道的域名覆盖。
 func (r *Repo) ReplaceChannelDomains(ctx context.Context, channelID uint64, domains []model.ChannelDomain) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

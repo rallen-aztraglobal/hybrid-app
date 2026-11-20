@@ -140,6 +140,11 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      afOneLinkHost:
+        description: |-
+          AfOneLinkHost：AppsFlyer OneLink 子域名，可选，未传/空 = 未配置。规范化与格式校验见
+          normalizeAfOneLinkHost，跨渠道唯一。
+        type: string
       appName:
         type: string
       brandCode:
@@ -204,6 +209,11 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      afOneLinkHost:
+        description: |-
+          AfOneLinkHost：AppsFlyer OneLink 子域名（已规范化），原样带出；空 = 该包不注册 App Links，
+          omitempty 不下发。
+        type: string
       appName:
         type: string
       applicationId:
@@ -499,6 +509,9 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      afOneLinkHost:
+        description: AfOneLinkHost：未传 = 不改动；传 "" = 清空（该包不再注册 App Links）；其它值规范化后校验格式与唯一（排除自身）。
+        type: string
       appName:
         type: string
       flavorName:

@@ -84,6 +84,9 @@ func newPullCmd() *cobra.Command {
 				if !skipRes {
 					summary += fmt.Sprintf("，res 更新 %d/跳过 %d", res.ResWritten, res.ResSkipped)
 				}
+				if res.OneLinkCount > 0 {
+					summary += fmt.Sprintf("，OneLink %d", res.OneLinkCount)
+				}
 				pterm.Success.Println(summary)
 			}
 			if failed {

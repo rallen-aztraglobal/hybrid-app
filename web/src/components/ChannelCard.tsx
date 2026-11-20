@@ -105,6 +105,14 @@ export function ChannelCard({
                 BP 原始事件
               </span>
             )}
+            {channel.afOneLinkHost && (
+              <span
+                className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md text-[#0f766e] bg-[#ccfbf1]"
+                title={`已配置 AF OneLink：${channel.afOneLinkHost}（该包注册 App Links）`}
+              >
+                OneLink
+              </span>
+            )}
           </div>
         </div>
       </div>

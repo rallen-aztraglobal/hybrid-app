@@ -57,6 +57,11 @@ const SEEDED_SIGNING_KEY: Record<string, string> = {
   gzmkt031: 'emptyapp',
 };
 
+/** mock 种子：演示「已配置 AF OneLink 子域名」的渠道（真实数据由后端下发）。 */
+const SEEDED_AF_ONELINK: Record<string, string> = {
+  ap01018: 'ap01018.onelink.me',
+};
+
 function buildChannels(): Channel[] {
   const all: Channel[] = [];
   for (const brand of BRAND_ORDER) {
@@ -65,6 +70,7 @@ function buildChannels(): Channel[] {
       if (DISABLED_FLAVORS.has(c.flavorName)) c.status = 'disabled';
       if (SEEDED_LATEST_APK[c.flavorName]) c.latestApkUrl = SEEDED_LATEST_APK[c.flavorName];
       if (SEEDED_SIGNING_KEY[c.flavorName]) c.signingKey = SEEDED_SIGNING_KEY[c.flavorName];
+      if (SEEDED_AF_ONELINK[c.flavorName]) c.afOneLinkHost = SEEDED_AF_ONELINK[c.flavorName];
     }
     all.push(...list);
   }

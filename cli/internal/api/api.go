@@ -196,6 +196,9 @@ type serverManifest struct {
 		// AdjustBpRawEvents 渠道级「BP 原始事件」开关（ADR-0018）。同样必须拷进
 		// manifest.Channel，否则 renderAdjustTokens 永远按 false 处理，Console 开了也不生效。
 		AdjustBpRawEvents bool `json:"adjustBpRawEvents"`
+		// AfOneLinkHost 渠道级 AppsFlyer OneLink 子域名。同样必须拷进 manifest.Channel，
+		// 否则 renderOneLink 永远拿不到 host → 跳过 appsflyer-onelink.json，OneLink 拉活不生效。
+		AfOneLinkHost string `json:"afOneLinkHost"`
 		// HMSEnabled 渠道级 HMS 开关，后端已解析成有效值；指针保留「老后端未下发」的 nil 语义，
 		// 由 manifest.Channel.EffectiveHMS 回落默认规则（见上方 HMSEnabled 注释的由来）。
 		HMSEnabled *bool `json:"hmsEnabled"`
@@ -233,6 +236,7 @@ func (c *Client) Manifest(ctx context.Context, brand string) (*manifest.Manifest
 			AdjustEvents:      ch.AdjustEvents,
 			SigningKey:        ch.SigningKey,
 			AdjustBpRawEvents: ch.AdjustBpRawEvents,
+			AfOneLinkHost:     ch.AfOneLinkHost,
 			HMSEnabled:        ch.HMSEnabled,
 		})
 	}

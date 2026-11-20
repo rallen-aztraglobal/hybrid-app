@@ -32,6 +32,9 @@ type CreateChannelInput struct {
 	// AdjustBpRawEvents：BP 原始事件开关，未传 = false（不启用）。只有所属品牌 code == "bp" 时
 	// 才允许传 true，否则 400（见 validateAdjustBpRawEvents）。
 	AdjustBpRawEvents *bool `json:"adjustBpRawEvents"`
+	// AfOneLinkHost：AppsFlyer OneLink 子域名，可选，未传/空 = 未配置。规范化与格式校验见
+	// normalizeAfOneLinkHost，跨渠道唯一。
+	AfOneLinkHost string `json:"afOneLinkHost"`
 }
 
 // UpdateChannelInput 修改渠道入参（指针字段表示可选更新）。
@@ -62,6 +65,8 @@ type UpdateChannelInput struct {
 	// AdjustBpRawEvents：未传 = 不改动；传了必须满足「只有 bp 品牌渠道能置 true」（校验时用渠道
 	// 当前所属品牌，flavor 变更不影响所属品牌）。
 	AdjustBpRawEvents *bool `json:"adjustBpRawEvents"`
+	// AfOneLinkHost：未传 = 不改动；传 "" = 清空（该包不再注册 App Links）；其它值规范化后校验格式与唯一（排除自身）。
+	AfOneLinkHost *string `json:"afOneLinkHost"`
 }
 
 // ListChannels 列表查询，并为每条渠道填充 latestApkUrl（按 flavor 取最近成功构建产物，ADR-0008）。
@@ -104,6 +109,10 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 	if err := validateAdjustEvents(in.AdjustEvents); err != nil {
 		return nil, err
 	}
+	afHost, err := normalizeAfOneLinkHost(in.AfOneLinkHost)
+	if err != nil {
+		return nil, err
+	}
 
 	brand, err := s.repo.GetBrandByCode(ctx, in.BrandCode)
 	if err != nil {
@@ -115,6 +124,10 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 		return nil, errBadRequest(fmt.Sprintf("品牌 %q 只支持上架包，不能建小渠道包", brand.Name))
 	}
 	if err := validateAdjustBpRawEvents(brand.Code, in.AdjustBpRawEvents); err != nil {
+		return nil, err
+	}
+
+	if err := s.ensureAfOneLinkHostUnique(ctx, afHost, 0); err != nil {
 		return nil, err
 	}
 
@@ -167,6 +180,7 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 		AdjustAppToken:  adjustToken,
 		AdjustEvents:    model.AdjustEvents(in.AdjustEvents),
 		HMSEnabled:      in.HMSEnabled,
+		AfOneLinkHost:   afHost,
 	}
 	if in.AdjustBpRawEvents != nil {
 		ch.AdjustBpRawEvents = *in.AdjustBpRawEvents
@@ -276,6 +290,17 @@ func (s *Service) UpdateChannel(ctx context.Context, id uint64, in UpdateChannel
 		}
 		ch.AdjustBpRawEvents = *in.AdjustBpRawEvents
 	}
+	// AfOneLinkHost：未传 = 不改动；传 "" = 清空；非空须格式合法且跨渠道唯一（排除自身）。
+	if in.AfOneLinkHost != nil {
+		host, err := normalizeAfOneLinkHost(*in.AfOneLinkHost)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.ensureAfOneLinkHostUnique(ctx, host, ch.ID); err != nil {
+			return nil, err
+		}
+		ch.AfOneLinkHost = host
+	}
 	if in.Status != nil {
 		st := *in.Status
 		if st != model.ChannelEnabled && st != model.ChannelDisabled && st != model.ChannelArchived {
@@ -347,15 +372,18 @@ func (in *CreateChannelInput) validate() error {
 	if _, err := normalizeSigningKey(in.SigningKey); err != nil {
 		return err
 	}
-	// flavor 仅允许字母数字与下划线分段（下划线用于商店后缀，如 <base>_<storeCode>）。
+	// flavor 仅允许小写字母数字与下划线分段（下划线用于商店后缀，如 <base>_<storeCode>）。
 	if !looksLikeFlavor(in.FlavorName) {
-		return errBadRequest(fmt.Sprintf("flavorName %q 非法（仅允许字母、数字，可用下划线分段）", in.FlavorName))
+		return errBadRequest(fmt.Sprintf("flavorName %q 非法（仅允许小写字母、数字，可用下划线分段）", in.FlavorName))
 	}
 	return nil
 }
 
-// looksLikeFlavor 校验 flavor 命名：按 "_" 分段，每段须匹配 ^[a-zA-Z][a-zA-Z0-9]*$
-// （即段首字母、其余字母数字），不允许空段（含前导/尾随/连续下划线）。
+// looksLikeFlavor 校验 flavor 命名：按 "_" 分段，每段须匹配 ^[a-z][a-z0-9]*$
+// （即段首小写字母、其余小写字母数字），不允许空段（含前导/尾随/连续下划线）。
+// 只允许小写：applicationId 由 flavor 派生，又被用作包级 deeplink scheme（ADR-0020）；
+// 浏览器会把 scheme 转成小写，而 Android 的 intent 匹配区分大小写，带大写的包会唤不起来。
+// 与前端 FLAVOR_RE 一致；线上存量 flavor 全部是小写（2026-11-20 核对），收紧不影响老数据。
 // 下划线用于承载商店后缀（<base>_<storeCode>），派生 appId 时会被转换为 "."（见 Brand.DeriveApplicationID）。
 // 老数据（无下划线）天然只有一段，规则退化为原先「仅字母数字、段首非数字」，向后兼容。
 func looksLikeFlavor(s string) bool {
@@ -371,14 +399,14 @@ func looksLikeFlavor(s string) bool {
 	return true
 }
 
-// looksLikeFlavorSegment 校验单个分段：^[a-zA-Z][a-zA-Z0-9]*$。
+// looksLikeFlavorSegment 校验单个分段：^[a-z][a-z0-9]*$。
 func looksLikeFlavorSegment(seg string) bool {
 	if seg == "" {
 		return false
 	}
 	for i := 0; i < len(seg); i++ {
 		ch := seg[i]
-		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9')) {
 			return false
 		}
 	}
@@ -440,6 +468,46 @@ func normalizeAdjustAppToken(raw string) (*string, error) {
 		return nil, errBadRequest(fmt.Sprintf("adjustAppToken 长度不能超过 %d", maxAdjustAppTokenLen))
 	}
 	return &tok, nil
+}
+
+// afOneLinkHostRe OneLink 子域名格式：单段子域（字母数字，中间可含短横线，≤63）+ .onelink.me。
+// 只接受 onelink.me（App 侧暂不支持 AF 自定义品牌域名）。
+var afOneLinkHostRe = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.onelink\.me$`)
+
+// normalizeAfOneLinkHost 规范化并校验 OneLink 子域名（服务端为准，前端镜像同一规则）：
+//  1. trim、转小写；
+//  2. 容错运营直接粘贴整条 OneLink 链接：去掉开头的 http:// 或 https://，再在第一个 / ? # 处截断；
+//  3. 结果为空 = 未配置（合法，返回 ""）；非空必须匹配 afOneLinkHostRe，否则 400。
+func normalizeAfOneLinkHost(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	v = strings.TrimPrefix(v, "https://")
+	v = strings.TrimPrefix(v, "http://")
+	if i := strings.IndexAny(v, "/?#"); i >= 0 {
+		v = v[:i]
+	}
+	if v == "" {
+		return "", nil
+	}
+	if !afOneLinkHostRe.MatchString(v) {
+		return "", errBadRequest("OneLink 子域名格式应为 xxx.onelink.me")
+	}
+	return v, nil
+}
+
+// ensureAfOneLinkHostUnique 校验 OneLink 子域名跨渠道（跨品牌）唯一；excludeID>0 时排除自身。
+// 空串（未配置）直接放行。冲突返回 409 并点名占用它的渠道 flavor。
+func (s *Service) ensureAfOneLinkHostUnique(ctx context.Context, host string, excludeID uint64) error {
+	if host == "" {
+		return nil
+	}
+	flavor, err := s.repo.FindChannelByAfOneLinkHost(ctx, host, excludeID)
+	if err != nil {
+		return err
+	}
+	if flavor != "" {
+		return errConflict(fmt.Sprintf("OneLink 子域名已被渠道 %s 使用", flavor))
+	}
+	return nil
 }
 
 // validateAdjustBpRawEvents 校验 BP 原始事件开关：nil（未传）恒放行；非 nil 时若为 true，

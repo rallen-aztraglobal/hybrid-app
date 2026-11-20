@@ -142,6 +142,10 @@ type Channel struct {
 	// 同一条链路下发。只有所属品牌为 bp 才允许 true（见 service.CreateChannel/UpdateChannel 校验），
 	// 非 bp 恒为 false。JSON 不带 omitempty：false 也要显式带出，前端才能区分「未开」与「字段缺失」。
 	AdjustBpRawEvents bool `gorm:"column:adjust_bp_raw_events;not null;default:false" json:"adjustBpRawEvents"`
+	// AfOneLinkHost：本渠道在 AppsFlyer 后台的 OneLink 子域名（如 bpocmk001.onelink.me），一包一个、
+	// 跨渠道唯一（service 层校验，空串不参与唯一）。CLI 据此渲染 App Links intent-filter；
+	// 空串 = 未配置，该包不注册 App Links。只存规范化后的 host。JSON 不带 omitempty，空串也显式带出。
+	AfOneLinkHost string `gorm:"column:af_onelink_host;type:varchar(128);not null;default:''" json:"afOneLinkHost"`
 
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 	UpdatedAt time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`

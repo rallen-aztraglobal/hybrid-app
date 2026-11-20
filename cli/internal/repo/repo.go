@@ -126,6 +126,14 @@ func (r *Repo) AppAdjustTokensJSON() string {
 	return filepath.Join(r.Root, "app", "adjust-tokens.json")
 }
 
+// AppAppsFlyerOneLinkJSON 返回 app/appsflyer-onelink.json 路径。
+// 该文件由 CLI pull/build 渲染：{ "<applicationId>": { "oneLinkHost": "xxx.onelink.me" } }，
+// 供 app/build.gradle 按 applicationId 为变体生成 AppsFlyer OneLink 的 App Links intent-filter。
+// 作为渲染产物不进 git；无渠道配置 OneLink 时该文件不存在。
+func (r *Repo) AppAppsFlyerOneLinkJSON() string {
+	return filepath.Join(r.Root, "app", "appsflyer-onelink.json")
+}
+
 // AppHMSChannelsJSON 返回 app/hms-channels.json 路径。
 // 该文件由 CLI pull/build 渲染：{ "<applicationId>": true|false }，是「本次品牌全部渠道
 // 是否集成华为 HMS/OAID」的权威表，供 app/build.gradle 的旁路块按 applicationId 查表决定

@@ -102,3 +102,37 @@ func TestManifestMapsHMSAndBpRaw(t *testing.T) {
 		t.Errorf("EffectiveHMS：显式 false 应为 false，缺省应回落品牌 true")
 	}
 }
+
+// TestManifestMapsAfOneLinkHost 验证渠道级 afOneLinkHost 被透传进 manifest.Channel；
+// 缺省（老后端 / 未配置）为空串。该适配层是手工转换，漏拷会让 OneLink 渲染静默失效。
+func TestManifestMapsAfOneLinkHost(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(envelopeJSON(t, map[string]any{
+			"brand": "bp",
+			"channels": []map[string]any{
+				{
+					"flavorName": "bpocmk70187", "applicationId": "com.bingoplus.bpocmk70187",
+					"palCode": "1", "appName": "A", "effectiveDomains": []string{"https://b.ph"},
+					"afOneLinkHost": "bpocmk70187.onelink.me",
+				},
+				{
+					"flavorName": "bpocmk001", "applicationId": "com.bingoplus.bpocmk001",
+					"palCode": "2", "appName": "B", "effectiveDomains": []string{"https://b.ph"},
+				},
+			},
+		}))
+	}))
+	defer srv.Close()
+
+	m, err := New(srv.URL, "tok").Manifest(context.Background(), "bp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Channels[0].AfOneLinkHost; got != "bpocmk70187.onelink.me" {
+		t.Errorf("afOneLinkHost 未透传，实得 %q", got)
+	}
+	if got := m.Channels[1].AfOneLinkHost; got != "" {
+		t.Errorf("缺省应为空串，实得 %q", got)
+	}
+}

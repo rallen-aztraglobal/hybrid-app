@@ -50,6 +50,7 @@ type Result struct {
 	ResSkipped       int // 无资源地址 / 跳过的 flavor 数
 	BootstrapCount   int
 	AdjustBoundCount int // 已绑定 Adjust App Token 并写入 adjust-tokens.json 的渠道数（ADR-0013）
+	OneLinkCount     int // 配置 AppsFlyer OneLink 并写入 appsflyer-onelink.json 的渠道数
 	HMSEnabledCount  int // 集成华为 HMS/OAID（hms-channels.json 中值为 true）的渠道数
 	Conflicts        []csvio.Conflict
 }
@@ -160,6 +161,14 @@ func RenderManifest(ctx context.Context, r *repo.Repo, src api.ManifestSource, m
 		return res, err
 	}
 	res.AdjustBoundCount = boundCount
+
+	// 4b) 渲染 app/appsflyer-onelink.json：只收录配置了 afOneLinkHost 的渠道，键=applicationId，
+	//     供 app/build.gradle 生成 OneLink App Links intent-filter。
+	oneLinkCount, err := renderOneLink(r, m.Brand, m.Channels, opt)
+	if err != nil {
+		return res, err
+	}
+	res.OneLinkCount = oneLinkCount
 
 	// 5) 渲染 app/hms-channels.json：本品牌全部渠道的「是否集成华为 HMS/OAID」权威表，
 	//    键=applicationId（ADR-0009 派生值）。缺失时 Gradle 回落旧默认规则，见 hms.go。

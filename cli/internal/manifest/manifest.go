@@ -82,6 +82,19 @@ type Channel struct {
 	// renderAdjustTokens 才会在 adjust-tokens.json 对应条目写出 bpRawEvents/deepLinkHost，
 	// app/build.gradle 的 Adjust 旁路块据此向 BuildConfig 与 manifestPlaceholder 注入取值。
 	AdjustBpRawEvents bool `json:"adjustBpRawEvents,omitempty"`
+	// AfOneLinkHost 该渠道在 AppsFlyer 后台的 OneLink 子域名（如 "bpocmk70187.onelink.me"），
+	// 服务端已规范化（小写、纯 host）。空串 = 未配置，CLI 渲染 appsflyer-onelink.json 时跳过
+	// 此渠道（该包不生成 OneLink App Links intent-filter）。
+	AfOneLinkHost string `json:"afOneLinkHost,omitempty"`
+}
+
+// OneLinkEntry 是 app/appsflyer-onelink.json 中单个 applicationId 对应的 OneLink 配置。
+//
+// 键用 applicationId（ADR-0009 唯一标识）；app/build.gradle 按 variant.applicationId 查表，
+// 读 oneLinkHost 为对应变体生成 App Links intent-filter。字段名 oneLinkHost 是与 Android
+// 侧约定的契约，不可改名。
+type OneLinkEntry struct {
+	OneLinkHost string `json:"oneLinkHost"`
 }
 
 // AdjustTokenEntry 是 app/adjust-tokens.json 中单个 applicationId 对应的 Adjust 配置

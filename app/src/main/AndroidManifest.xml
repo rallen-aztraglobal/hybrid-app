@@ -66,7 +66,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- ✅ deeplink 入口（scheme 按大渠道注入：bp=bingo, ap/gp=gzone） -->
+            <!-- ✅ 品牌级 deeplink 入口（scheme 按大渠道注入，见 build.gradle brandConfig：
+                 ap=arenaplus, gp=gzone, bp=bingo）。同品牌所有小渠道包共用，装了多个同品牌包会弹
+                 选择器/唤错包；仅为兼容存量链接保留（如 H5 写死的 bingo://deposit-success-back），
+                 新投放链接一律用下面的包级 scheme。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -74,10 +77,21 @@
                 <data android:scheme="${deeplinkScheme}" />
             </intent-filter>
 
+            <!-- ✅ 包级 deeplink 入口：scheme = applicationId（如 com.bingoplus.bpocmk70187.op://home）。
+                 applicationId 全局唯一（ADR-0009），一个包一个 scheme、不会唤错包；用 AGP 内置的
+                 ${applicationId} 占位符，无需改 Gradle。AppsFlyer OneLink 的 af_dp / URI scheme
+                 备用唤起地址填这个。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" />
+            </intent-filter>
+
             <!-- ✅ Adjust 品牌短链入口（BP 原始事件模式，见 docs/admin/08-adjust.md / BpRawAdjustTracker）：
                  未在此静态声明——只对 adjust-tokens.json 中 bpRawEvents=true 且 deepLinkHost 非空的
                  变体，由 app/build.gradle 的 androidComponents.onVariants 生成一份 overlay manifest
-                 并合并进来（见该处 GenerateAdjustDeepLinkManifestTask）。这样未开启该模式的渠道包
+                 并合并进来（见该处 GenerateAppLinkManifestTask）。这样未开启该模式的渠道包
                  不会带任何 https intent-filter，不会触发系统 App Links 校验、不出现在「默认打开」
                  列表里。autoVerify 需在 Adjust 面板为各绑定包登记证书指纹才能完成 App Links 自动验证。 -->
 

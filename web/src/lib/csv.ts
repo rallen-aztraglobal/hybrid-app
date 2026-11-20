@@ -32,6 +32,7 @@ export function parseChannelsCsv(text: string, brand: BrandCode): Channel[] {
       status: 'enabled',
       useBrandDomains: true,
       adjustBpRawEvents: false,
+      afOneLinkHost: '',
     });
   }
   return out;

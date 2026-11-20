@@ -56,6 +56,9 @@ type ManifestChannel struct {
 	// AdjustBpRawEvents：BP 原始事件开关，原样带出渠道值（编译期 feature gate，沿本条 manifest
 	// 链路下发给 CLI → adjust-tokens.json → BuildConfig，与 AdjustAppToken 同一条链路）。
 	AdjustBpRawEvents bool `json:"adjustBpRawEvents,omitempty"`
+	// AfOneLinkHost：AppsFlyer OneLink 子域名（已规范化），原样带出；空 = 该包不注册 App Links，
+	// omitempty 不下发。
+	AfOneLinkHost string `json:"afOneLinkHost,omitempty"`
 }
 
 // CSVLine 渲染成与现有 channels/*.csv 字节级兼容的一行：flavor|applicationId|palCode|appName。
@@ -138,6 +141,7 @@ func (s *Service) BuildManifestForBrand(ctx context.Context, scope auth.Scope, b
 			AdjustEvents:      map[string]string(ch.AdjustEvents),
 			SigningKey:        ch.SigningKey,
 			AdjustBpRawEvents: ch.AdjustBpRawEvents,
+			AfOneLinkHost:     ch.AfOneLinkHost,
 		})
 	}
 	return out, nil

@@ -30,7 +30,7 @@ hybrid-app：3 个渠道品牌（大渠道）的 **Android WebView 壳应用**�
 | Android | Kotlin（现有工程：AGP 8.12 / Kotlin 2.0.21 / compileSdk 36 / minSdk 29 / JDK 17） |
 | 仓库布局 | `server/`(Go) · `cli/`(Go) · `web/`(React) · `app/`(现有 Android) · `listings/`(上架包：colorstack=Flutter / decktallypro=iOS)；`go.work` 串 server+cli |
 
-本机已具备：Go 1.25、Node 22 + pnpm 9、JDK 17、Android SDK（`/Users/allen/Library/Android/sdk`）。
+本机已具备：Go 1.25、Node 22 + pnpm 9、JDK 17（Eclipse Temurin 17.0.20.1+1，与服务器打包机 `eclipse-temurin:17-jdk-jammy` 同版本，`~/.zshrc` 设置 `JAVA_HOME`）、Android SDK（`/Users/allen/Library/Android/sdk`）。**本机 JDK 跟随打包机**：打包机升级 JDK 时本机同步，反过来不行。
 
 ## 硬性护栏（不要违反）
 

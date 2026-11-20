@@ -1143,3 +1143,276 @@ func TestBuildManifestIncludesAdjustDeepLinkHostAndBpRawEvents(t *testing.T) {
 		t.Errorf("bp004 的 manifest adjustBpRawEvents 应为 false，found=%v got=%v", found004, got004)
 	}
 }
+
+// TestNormalizeAfOneLinkHost 表驱动校验 OneLink 子域名的规范化与格式判断。
+func TestNormalizeAfOneLinkHost(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		want    string
+		wantErr bool
+	}{
+		{"空串=未配置", "", "", false},
+		{"纯空白=未配置", "   ", "", false},
+		{"合法", "bpocmk001.onelink.me", "bpocmk001.onelink.me", false},
+		{"大写转小写并 trim", "  BPocMK001.OneLink.ME ", "bpocmk001.onelink.me", false},
+		{"带 https 前缀", "https://bpocmk001.onelink.me", "bpocmk001.onelink.me", false},
+		{"带 http 前缀", "http://bpocmk001.onelink.me", "bpocmk001.onelink.me", false},
+		{"整条链接带路径与参数", "https://BPocmk001.onelink.me/AbCd/xyz?pid=1&c=2#frag", "bpocmk001.onelink.me", false},
+		{"仅路径截断", "bpocmk001.onelink.me/AbCd", "bpocmk001.onelink.me", false},
+		{"仅查询截断", "bpocmk001.onelink.me?pid=1", "bpocmk001.onelink.me", false},
+		{"仅 fragment 截断", "bpocmk001.onelink.me#x", "bpocmk001.onelink.me", false},
+		{"含短横线", "bp-ocmk-001.onelink.me", "bp-ocmk-001.onelink.me", false},
+		{"单字符子域", "a.onelink.me", "a.onelink.me", false},
+		{"只有 scheme 前缀=未配置", "https://", "", false},
+		{"非 onelink.me 域名", "link.example.com", "", true},
+		{"自定义品牌域名不接受", "go.bingoplus.com", "", true},
+		{"缺子域", "onelink.me", "", true},
+		{"多级子域", "a.b.onelink.me", "", true},
+		{"首字符为短横线", "-abc.onelink.me", "", true},
+		{"末字符为短横线", "abc-.onelink.me", "", true},
+		{"含下划线", "ab_c.onelink.me", "", true},
+		{"带端口", "abc.onelink.me:443", "", true},
+		{"子域超过 63 字符", strings.Repeat("a", 64) + ".onelink.me", "", true},
+		{"子域恰 63 字符", strings.Repeat("a", 63) + ".onelink.me", strings.Repeat("a", 63) + ".onelink.me", false},
+		{"后缀伪装", "abc.onelink.me.evil.com", "", true},
+		{"其它 scheme 不容错", "ftp://abc.onelink.me", "", true},
+		{"路径在前导致 host 为空=未配置", "/abc.onelink.me", "", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := normalizeAfOneLinkHost(c.in)
+			if c.wantErr {
+				if err == nil {
+					t.Fatalf("%q 应被拒绝，实际得到 %q", c.in, got)
+				}
+				if !strings.Contains(err.Error(), "OneLink 子域名格式应为 xxx.onelink.me") {
+					t.Errorf("错误文案不符: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("%q 应合法: %v", c.in, err)
+			}
+			if got != c.want {
+				t.Errorf("%q 规范化应为 %q，实际 %q", c.in, c.want, got)
+			}
+		})
+	}
+}
+
+// TestCreateChannelAfOneLinkHost 验证创建：规范化落库、未传为空、格式非法 400、跨品牌唯一冲突点名 flavor。
+func TestCreateChannelAfOneLinkHost(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+
+	// 未传 = 空串。
+	plain, err := svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp101", PalCode: "P1", AppName: "B",
+	})
+	if err != nil {
+		t.Fatalf("创建失败: %v", err)
+	}
+	if plain.AfOneLinkHost != "" {
+		t.Errorf("未传时应为空串，实际 %q", plain.AfOneLinkHost)
+	}
+
+	// 粘贴整条链接，规范化后落库。
+	ch, err := svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp102", PalCode: "P2", AppName: "B",
+		AfOneLinkHost: "https://BPOCMK102.onelink.me/abc?pid=x",
+	})
+	if err != nil {
+		t.Fatalf("创建失败: %v", err)
+	}
+	if ch.AfOneLinkHost != "bpocmk102.onelink.me" {
+		t.Errorf("应规范化为 bpocmk102.onelink.me，实际 %q", ch.AfOneLinkHost)
+	}
+	got, err := svc.GetChannel(ctx, ch.ID)
+	if err != nil {
+		t.Fatalf("取详情失败: %v", err)
+	}
+	if got.AfOneLinkHost != "bpocmk102.onelink.me" {
+		t.Errorf("落库值应保持，实际 %q", got.AfOneLinkHost)
+	}
+
+	// 格式非法 → 400。
+	_, err = svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp103", PalCode: "P3", AppName: "B",
+		AfOneLinkHost: "link.example.com",
+	})
+	if err == nil {
+		t.Fatal("非法格式应被拒绝")
+	}
+	if e := AsError(err); e.Code != 400 {
+		t.Errorf("应为 400，实际 %d", e.Code)
+	}
+
+	// 同品牌重复 → 冲突，点名占用方。
+	_, err = svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp104", PalCode: "P4", AppName: "B",
+		AfOneLinkHost: "bpocmk102.onelink.me",
+	})
+	if err == nil {
+		t.Fatal("重复的 OneLink 子域名应被拒绝")
+	}
+	if !strings.Contains(err.Error(), "OneLink 子域名已被渠道 bp102 使用") {
+		t.Errorf("应点名冲突渠道 bp102，实际: %v", err)
+	}
+
+	// 跨品牌也冲突。
+	_, err = svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "ap", FlavorName: "ap01030", PalCode: "P5", AppName: "A",
+		AfOneLinkHost: "BPOCMK102.onelink.me",
+	})
+	if err == nil || !strings.Contains(err.Error(), "bp102") {
+		t.Fatalf("跨品牌重复应被拒绝并点名 bp102，实际: %v", err)
+	}
+
+	// 多个渠道都不配置（空串）不互相冲突。
+	if _, err := svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp105", PalCode: "P6", AppName: "B",
+	}); err != nil {
+		t.Fatalf("多个空值不应冲突: %v", err)
+	}
+}
+
+// TestUpdateChannelAfOneLinkHost 验证更新语义：nil 不改动；"" 清空；非法 400；冲突点名；排除自身；
+// 清空后释放占用。
+func TestUpdateChannelAfOneLinkHost(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+
+	a, err := svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp201", PalCode: "P1", AppName: "B",
+		AfOneLinkHost: "bpocmk201.onelink.me",
+	})
+	if err != nil {
+		t.Fatalf("创建 a 失败: %v", err)
+	}
+	b, err := svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp202", PalCode: "P2", AppName: "B",
+	})
+	if err != nil {
+		t.Fatalf("创建 b 失败: %v", err)
+	}
+
+	// nil：不改动。
+	remark := "备注"
+	got, err := svc.UpdateChannel(ctx, a.ID, UpdateChannelInput{Remark: &remark})
+	if err != nil {
+		t.Fatalf("更新备注失败: %v", err)
+	}
+	if got.AfOneLinkHost != "bpocmk201.onelink.me" {
+		t.Errorf("未传不应改动，实际 %q", got.AfOneLinkHost)
+	}
+
+	// 排除自身：把自己的值（含大小写/链接形式）再提交一遍应通过。
+	same := "HTTPS://bpocmk201.onelink.me/x"
+	got, err = svc.UpdateChannel(ctx, a.ID, UpdateChannelInput{AfOneLinkHost: &same})
+	if err != nil {
+		t.Fatalf("提交自身当前值应通过: %v", err)
+	}
+	if got.AfOneLinkHost != "bpocmk201.onelink.me" {
+		t.Errorf("实际 %q", got.AfOneLinkHost)
+	}
+
+	// 冲突：b 抢 a 的域名，点名 bp201。
+	_, err = svc.UpdateChannel(ctx, b.ID, UpdateChannelInput{AfOneLinkHost: &same})
+	if err == nil || !strings.Contains(err.Error(), "OneLink 子域名已被渠道 bp201 使用") {
+		t.Fatalf("应冲突并点名 bp201，实际: %v", err)
+	}
+
+	// 非法格式 → 400，且不影响原值。
+	bad := "foo.example.com"
+	_, err = svc.UpdateChannel(ctx, b.ID, UpdateChannelInput{AfOneLinkHost: &bad})
+	if err == nil {
+		t.Fatal("非法格式应被拒绝")
+	}
+	if e := AsError(err); e.Code != 400 {
+		t.Errorf("应为 400，实际 %d", e.Code)
+	}
+
+	// 修改为新值。
+	nv := "bpocmk202.onelink.me"
+	got, err = svc.UpdateChannel(ctx, b.ID, UpdateChannelInput{AfOneLinkHost: &nv})
+	if err != nil {
+		t.Fatalf("设置新值失败: %v", err)
+	}
+	if got.AfOneLinkHost != nv {
+		t.Errorf("实际 %q", got.AfOneLinkHost)
+	}
+
+	// "" 清空，释放占用：a 清空后 b 可以改用 a 原来的域名。
+	empty := ""
+	got, err = svc.UpdateChannel(ctx, a.ID, UpdateChannelInput{AfOneLinkHost: &empty})
+	if err != nil {
+		t.Fatalf("清空失败: %v", err)
+	}
+	if got.AfOneLinkHost != "" {
+		t.Errorf("清空后应为空串，实际 %q", got.AfOneLinkHost)
+	}
+	reuse := "bpocmk201.onelink.me"
+	if _, err := svc.UpdateChannel(ctx, b.ID, UpdateChannelInput{AfOneLinkHost: &reuse}); err != nil {
+		t.Fatalf("释放后应可被其它渠道使用: %v", err)
+	}
+}
+
+// TestBuildManifestIncludesAfOneLinkHost 验证 manifest 原样带出规范化后的 afOneLinkHost，
+// 未配置的渠道为空串（JSON 上 omitempty 不下发）。
+func TestBuildManifestIncludesAfOneLinkHost(t *testing.T) {
+	svc, _ := newTestService(t)
+	ctx := context.Background()
+
+	if _, err := svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp301", PalCode: "P1", AppName: "B",
+		AfOneLinkHost: "https://BPOCMK301.onelink.me/p",
+	}); err != nil {
+		t.Fatalf("创建失败: %v", err)
+	}
+	if _, err := svc.CreateChannel(ctx, CreateChannelInput{
+		BrandCode: "bp", FlavorName: "bp302", PalCode: "P2", AppName: "B",
+	}); err != nil {
+		t.Fatalf("创建对照渠道失败: %v", err)
+	}
+
+	m, err := svc.BuildManifestForBrand(ctx, auth.FullScope(), "bp")
+	if err != nil {
+		t.Fatalf("manifest 失败: %v", err)
+	}
+	hosts := map[string]string{}
+	for _, mc := range m.Channels {
+		hosts[mc.FlavorName] = mc.AfOneLinkHost
+	}
+	if hosts["bp301"] != "bpocmk301.onelink.me" {
+		t.Errorf("bp301 应带出 bpocmk301.onelink.me，实际 %q", hosts["bp301"])
+	}
+	if v, ok := hosts["bp302"]; !ok || v != "" {
+		t.Errorf("bp302 应存在且为空串，found=%v got=%q", ok, v)
+	}
+}
+
+// TestLooksLikeFlavorLowercaseOnly 验证 flavor 只允许小写字母数字 + 下划线分段：
+// applicationId 由 flavor 派生并用作包级 deeplink scheme（ADR-0020），大写会导致浏览器唤起失败。
+func TestLooksLikeFlavorLowercaseOnly(t *testing.T) {
+	cases := map[string]bool{
+		"bpocmk70187":    true,
+		"bpocmk70187_op": true,
+		"ap01018":        true,
+		"bpOcmk70187":    false, // 大写
+		"BP01":           false,
+		"bp_OP":          false,
+		"1bp":            false, // 段首数字
+		"bp_1op":         false,
+		"bp__op":         false, // 空段
+		"_bp":            false,
+		"bp_":            false,
+		"bp-op":          false,
+		"":               false,
+	}
+	for in, want := range cases {
+		if got := looksLikeFlavor(in); got != want {
+			t.Errorf("looksLikeFlavor(%q) = %v，期望 %v", in, got, want)
+		}
+	}
+}

@@ -42,6 +42,12 @@ def adjustCfg = file("adjust-tokens.json").exists()
 // bpRawEvents 是否开启：toString().toBoolean() 同 hmsOverrides 的写法，既容忍 JSON 布尔也容忍字符串 "true"。
 def isBpRawEvents = { entry -> entry?.bpRawEvents != null && entry.bpRawEvents.toString().toBoolean() }
 
+// appsflyer-onelink.json（CLI 从 Console 渲染，已 gitignore，可能不存在 = 没有任何包配置）同样只解析一次，
+// 供下面 OneLink 短链 manifest 生成旁路块使用。格式：{ "<applicationId>": { "oneLinkHost": "xxx.onelink.me" } }
+def oneLinkCfg = file("appsflyer-onelink.json").exists()
+        ? new groovy.json.JsonSlurper().parse(file("appsflyer-onelink.json"))
+        : [:]
+
 // ============================================================================
 // Adjust 按 flavor 自动开关（对齐上面 FCM 的 feature gate，见 docs/admin/08-adjust.md §4.2 / ADR-0013）：
 //   adjust-tokens.json 里该 applicationId 有非空 appToken → 注入 BuildConfig，运行时真集成、发事件；
@@ -72,24 +78,50 @@ android.applicationVariants.all { variant ->
 //   「adjust-deeplink.invalid」，仍会触发系统 App Links 校验、出现在「默认打开」设置列表里，
 //   违反「关闭 = 现状」的护栏。
 //   改为：只对 adjust-tokens.json 中 bpRawEvents=true 且 deepLinkHost 非空的变体，生成一份只含
-//   该 intent-filter 的 overlay manifest（GenerateAdjustDeepLinkManifestTask，类定义见文件末尾），
+//   该 intent-filter 的 overlay manifest（GenerateAppLinkManifestTask，类定义见文件末尾），
 //   通过 AGP 8.12 的 Sources.manifests.addGeneratedManifestFile 合并进最终清单；其余变体不注册
 //   任何任务、不生成任何文件，manifest 与关闭前完全一致。
 //   自包含旁路块，未动 loadChannels/productFlavors 一行（护栏 ADR-0004）。
+//
+// AppsFlyer OneLink · App Links intent-filter 按变体生成（见 docs/prd/AppsFlyer_OneLink_*、ADR-0020）：
+//   每个渠道包有独立的 OneLink 子域名（如 bpocmk70187.onelink.me），来自 appsflyer-onelink.json
+//   （键 = applicationId）。与上面 Adjust 完全同构：只对 oneLinkHost 非空（trim 后）的变体注册
+//   generate<Variant>OneLinkManifest 任务，生成一份只含 https autoVerify intent-filter 的 overlay
+//   manifest（不加 path 限制，点链接只拉回首页，不做页面路由）；未配置的变体不注册任何任务，
+//   manifest 与现在完全一致。包级 scheme（= applicationId）已在主 AndroidManifest 里声明，此处不涉及。
+//   同一变体 Adjust 与 OneLink 都配置时，两份 overlay 都会合并进最终清单（不冲突靠的是任务名不同：
+//   addGeneratedManifestFile 会把输出重定向到 generated/manifests/<任务名>/，下面设的 outputFile 路径不生效）。
+//   注意：Android 11 及以下对同一 App 的所有 autoVerify 域名是「全过或全不过」，两边的证书指纹都要登记（ADR-0021）。
 // ============================================================================
 androidComponents {
     onVariants(selector().all()) { variant ->
-        def entry = adjustCfg[variant.applicationId.get()]
+        def appId = variant.applicationId.get()
+
+        // --- Adjust BP 原始事件短链（任务名 / 输出目录保持不变）---
+        def entry = adjustCfg[appId]
         def host = (entry?.deepLinkHost ?: "").toString().trim()
         if (isBpRawEvents(entry) && !host.isEmpty()) {
             def taskProvider = tasks.register(
                     "generate${variant.name.capitalize()}AdjustDeepLinkManifest",
-                    GenerateAdjustDeepLinkManifestTask
+                    GenerateAppLinkManifestTask
             ) { t ->
-                t.deepLinkHost.set(host)
+                t.host.set(host)
                 t.outputFile.set(layout.buildDirectory.file("generated/adjustDeepLink/${variant.name}/AndroidManifest.xml"))
             }
             variant.sources.manifests?.addGeneratedManifestFile(taskProvider) { it.outputFile }
+        }
+
+        // --- AppsFlyer OneLink App Links ---
+        def oneLinkHost = (oneLinkCfg[appId]?.oneLinkHost ?: "").toString().trim()
+        if (!oneLinkHost.isEmpty()) {
+            def oneLinkTask = tasks.register(
+                    "generate${variant.name.capitalize()}OneLinkManifest",
+                    GenerateAppLinkManifestTask
+            ) { t ->
+                t.host.set(oneLinkHost)
+                t.outputFile.set(layout.buildDirectory.file("generated/oneLink/${variant.name}/AndroidManifest.xml"))
+            }
+            variant.sources.manifests?.addGeneratedManifestFile(oneLinkTask) { it.outputFile }
         }
     }
 }
@@ -354,14 +386,14 @@ dependencies {
 }
 
 // ============================================================================
-// Adjust BP 原始事件 · 短链 App Links intent-filter 生成任务（配合上面 androidComponents.onVariants
-// 旁路块使用，见其注释）：只对开启该模式且配了 deepLinkHost 的变体注册，写一份只含
-// WebViewActivity 该 intent-filter 的 overlay manifest，由 AGP 合并进最终清单。
+// App Links intent-filter 生成任务（通用，配合上面 androidComponents.onVariants 旁路块使用，
+// Adjust BP 短链与 AppsFlyer OneLink 两处共用，见其注释）：只对配了 host 的变体注册，写一份只含
+// WebViewActivity 该 https autoVerify intent-filter 的 overlay manifest，由 AGP 合并进最终清单。
 // 用 @OutputFile 声明输出，保证增量构建正确（host 不变则任务 UP-TO-DATE）。
 // ============================================================================
-abstract class GenerateAdjustDeepLinkManifestTask extends DefaultTask {
+abstract class GenerateAppLinkManifestTask extends DefaultTask {
     @Input
-    abstract Property<String> getDeepLinkHost()
+    abstract Property<String> getHost()
 
     @OutputFile
     abstract RegularFileProperty getOutputFile()
@@ -376,7 +408,7 @@ abstract class GenerateAdjustDeepLinkManifestTask extends DefaultTask {
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" android:host="${deepLinkHost.get()}" />
+                <data android:scheme="https" android:host="${host.get()}" />
             </intent-filter>
         </activity>
     </application>

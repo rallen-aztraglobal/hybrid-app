@@ -16,7 +16,7 @@ import { useUiStore } from '@/store/uiStore';
 import { useAuthStore } from '@/store/authStore';
 import { PERM } from '@/lib/permissions';
 import { friendlyNotFoundMessage } from '@/lib/api';
-import { validateChannel, composeFlavor, type FieldError } from '@/lib/validation';
+import { validateChannel, composeFlavor, normalizeAfOneLinkHost, type FieldError } from '@/lib/validation';
 import { loadImageFile, urlToDataUrl } from '@/lib/icon';
 import { shortFingerprint } from '@/lib/text';
 import { cn } from '@/lib/cn';
@@ -140,6 +140,7 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
         adjustAppToken: editChannel.adjustAppToken ?? '',
         adjustEvents: editChannel.adjustEvents ?? {},
         adjustBpRawEvents: editChannel.adjustBpRawEvents ?? false,
+        afOneLinkHost: editChannel.afOneLinkHost ?? '',
       });
       setIcon(emptyIconState(editChannel.iconMasterUrl ?? null));
       setSplash(editChannel.splashUrl ?? null);
@@ -234,6 +235,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
       // 复制不带商店（storeId 置空、flavor 清空），故 HMS 回到「本品牌默认规则」而不是照搬源渠道——
       // 漏了这行会让 submit 的 `?? false` 把新包显式存成不集成，bp 包会静默丢掉 OAID。
       hmsEnabled: defaultHmsEnabled(brandMeta.code, '', brandHms),
+      // OneLink 子域名一个包一个（服务端跨渠道唯一），复制不带，避免撞唯一。
+      afOneLinkHost: '',
     });
     setTouched(false);
     setHmsTouched(false);
@@ -293,6 +296,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
       adjustBpRawEvents: form.adjustBpRawEvents ?? false,
       liveVersion: form.liveVersion?.trim() ?? '',
       signingKey: form.signingKey?.trim() ?? '',
+      // 总是带规范化后的值（含空串），清空才能生效。
+      afOneLinkHost: normalizeAfOneLinkHost(form.afOneLinkHost ?? ''),
       // 开关总有确定值：保存即把该渠道固化为显式配置，之后不再随默认规则漂移。
       hmsEnabled: form.hmsEnabled ?? false,
     };
@@ -575,6 +580,53 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
               onBpRawEventsChange={(v) => set('adjustBpRawEvents', v)}
             />
           </div>
+
+          {/* 6. AppsFlyer OneLink 拉活：每个包一个独立子域名；deeplink scheme 由包名派生只读 */}
+          <div className="section-card">
+            <SectionHeading num={6}>
+              AppsFlyer OneLink{' '}
+              <span className="font-normal text-muted text-[11.5px]">· 填了才会在该包注册 App Links</span>
+            </SectionHeading>
+            <Field
+              label="AF OneLink 子域名"
+              hint="一个包一个"
+              error={errOf('afOneLinkHost')}
+            >
+              <input
+                className="field-input mono"
+                placeholder="bpocmk001.onelink.me"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={form.afOneLinkHost ?? ''}
+                onChange={(e) => set('afOneLinkHost', e.target.value)}
+                onBlur={() => {
+                  const v = normalizeAfOneLinkHost(form.afOneLinkHost ?? '');
+                  if (v !== (form.afOneLinkHost ?? '')) set('afOneLinkHost', v);
+                }}
+              />
+              <div className="mt-1 text-[11.5px] text-muted">
+                填了才会在该包注册 App Links，修改后需重新打包才生效。可直接粘贴 OneLink 链接，失焦后自动提取域名；留空 = 不启用。
+              </div>
+            </Field>
+            {form.applicationId && (
+              <Field label="包级 deeplink scheme" hint="由包名派生（只读）">
+                <div className="flex items-center gap-2">
+                  <input
+                    className="field-input mono bg-[#f1f5f9] text-ink-2 flex-1"
+                    value={`${form.applicationId}://`}
+                    readOnly
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <CopyButton text={`${form.applicationId}://`} />
+                </div>
+                <div className="mt-1 text-[11.5px] text-muted">
+                  AppsFlyer OneLink 的 af_dp / URI scheme 填这个，例如{' '}
+                  <span className="mono">{form.applicationId}://home</span>
+                </div>
+              </Field>
+            )}
+          </div>
         </div>
 
         {/* 脚 */}
@@ -601,6 +653,24 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
 }
 
 // ---------- 子组件 ----------
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* 非安全上下文/权限被拒：用户仍可从只读输入框手动选中复制 */
+    }
+  }
+  return (
+    <Button onClick={copy} type="button">
+      {copied ? '已复制' : '复制'}
+    </Button>
+  );
+}
+
 function SplashDrop({
   value,
   onFile,
@@ -680,6 +750,7 @@ function blankForm(brandCode: BrandMeta['code']): ChannelInput {
     adjustAppToken: '',
     adjustEvents: {},
     adjustBpRawEvents: false,
+    afOneLinkHost: '',
     liveVersion: '',
   };
 }

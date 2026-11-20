@@ -1,3 +1,4 @@
+import { normalizeAfOneLinkHost } from './validation';
 import type {
   AdminUser,
   AdminUserInput,
@@ -304,6 +305,8 @@ interface ChannelDTO {
   adjustEvents?: Record<string, string> | null;
   /** BP 原始事件开关（见 types.ts Channel.adjustBpRawEvents 注释）；后端总是带出，false 也带。 */
   adjustBpRawEvents?: boolean | null;
+  /** AF OneLink 子域名；后端总是带出，空串 = 未配置。 */
+  afOneLinkHost?: string | null;
 }
 function adaptChannel(c: ChannelDTO, brandHint?: BrandCode): Channel {
   const brandCode = (c.brandCode ?? c.brand?.code ?? brandHint ?? 'ap') as BrandCode;
@@ -333,6 +336,7 @@ function adaptChannel(c: ChannelDTO, brandHint?: BrandCode): Channel {
     adjustAppToken: c.adjustAppToken || undefined,
     adjustEvents: c.adjustEvents && Object.keys(c.adjustEvents).length ? c.adjustEvents : undefined,
     adjustBpRawEvents: c.adjustBpRawEvents ?? false,
+    afOneLinkHost: c.afOneLinkHost ?? '',
   };
 }
 
@@ -592,6 +596,7 @@ export const channelApi = {
             adjustAppToken: input.adjustAppToken?.trim() ?? '',
             adjustEvents: input.adjustEvents ?? {},
             adjustBpRawEvents: input.adjustBpRawEvents ?? false,
+            afOneLinkHost: normalizeAfOneLinkHost(input.afOneLinkHost ?? ''),
           }),
         });
         const ch = adaptChannel(created, input.brandCode);
@@ -624,13 +629,23 @@ export const channelApi = {
             adjustEvents: input.adjustEvents ?? {},
             // BP 原始事件开关：表单总有确定值，保存即固化（仅 bp 品牌允许 true，后端校验）。
             adjustBpRawEvents: input.adjustBpRawEvents ?? false,
+            // AF OneLink 子域名：更新时未传 = 不改、传 "" = 清空；表单总带规范化值（含空串）。
+            // 调用方没给（undefined）则整字段不发，保持「不改」语义。
+            ...(input.afOneLinkHost === undefined
+              ? {}
+              : { afOneLinkHost: normalizeAfOneLinkHost(input.afOneLinkHost) }),
           }),
         });
         const ch = adaptChannel(updated, input.brandCode);
         await applyChannelSideEffects(ch.id, input);
         return ch;
       },
-      () => mockDb.upsertChannel({ ...inputToChannel(input), id }),
+      () => {
+        const next = { ...inputToChannel(input), id };
+        // mock 复刻后端语义：afOneLinkHost 未传 = 保留原值。
+        if (input.afOneLinkHost === undefined) next.afOneLinkHost = mockDb.getChannel(id)?.afOneLinkHost ?? '';
+        return mockDb.upsertChannel(next);
+      },
     );
   },
   /**
@@ -1714,6 +1729,7 @@ function inputToChannel(input: ChannelInput): Channel {
     adjustAppToken: input.adjustAppToken?.trim() || undefined,
     adjustEvents: input.adjustEvents && Object.keys(input.adjustEvents).length ? input.adjustEvents : undefined,
     adjustBpRawEvents: input.adjustBpRawEvents ?? false,
+    afOneLinkHost: normalizeAfOneLinkHost(input.afOneLinkHost ?? ''),
   };
 }
 

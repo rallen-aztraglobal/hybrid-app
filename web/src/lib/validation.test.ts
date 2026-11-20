@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DomainEntry } from './types';
-import { validateChannelDomains } from './validation';
+import { normalizeAfOneLinkHost, validateAfOneLinkHost, validateChannelDomains } from './validation';
 
 const domains = (...urls: string[]): DomainEntry[] => urls.map((url, position) => ({ position, url, enabled: true }));
 
@@ -41,5 +41,32 @@ describe('子渠道独立 URL 校验', () => {
   it('继续校验 HTTPS 和必填主域名', () => {
     expect(validateChannelDomains(domains('http://example.com/path'))[0]).toContain('https://');
     expect(validateChannelDomains(domains(''))[0]).toContain('主域名必填');
+  });
+});
+
+describe('AF OneLink 子域名', () => {
+  it('规范化：trim、小写、去 scheme、在 / ? # 处截断', () => {
+    expect(normalizeAfOneLinkHost('  BPOCMK001.OneLink.me ')).toBe('bpocmk001.onelink.me');
+    expect(normalizeAfOneLinkHost('https://bpocmk001.onelink.me/ABCD?pid=x')).toBe('bpocmk001.onelink.me');
+    expect(normalizeAfOneLinkHost('HTTP://bpocmk001.onelink.me?pid=x')).toBe('bpocmk001.onelink.me');
+    expect(normalizeAfOneLinkHost('bpocmk001.onelink.me#frag')).toBe('bpocmk001.onelink.me');
+    expect(normalizeAfOneLinkHost('   ')).toBe('');
+  });
+
+  it('空合法，合法子域名通过', () => {
+    expect(validateAfOneLinkHost('')).toBeNull();
+    expect(validateAfOneLinkHost('bpocmk001.onelink.me')).toBeNull();
+    expect(validateAfOneLinkHost('a.onelink.me')).toBeNull();
+    expect(validateAfOneLinkHost('a-b.onelink.me')).toBeNull();
+    expect(validateAfOneLinkHost('https://bpocmk001.onelink.me/ABCD?pid=x')).toBeNull();
+  });
+
+  it('非法格式统一报错', () => {
+    const msg = '格式应为 xxx.onelink.me';
+    for (const bad of ['onelink.me', '.onelink.me', '-a.onelink.me', 'a-.onelink.me', 'a.b.onelink.me', 'a_b.onelink.me', 'example.com', 'a.onelink.me:443', 'a.onelink.mee']) {
+      expect(validateAfOneLinkHost(bad)).toBe(msg);
+    }
+    expect(validateAfOneLinkHost('a'.repeat(64) + '.onelink.me')).toBe(msg);
+    expect(validateAfOneLinkHost('a'.repeat(63) + '.onelink.me')).toBeNull();
   });
 });

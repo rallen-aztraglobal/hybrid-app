@@ -195,6 +195,11 @@ export interface Channel {
    * 原生统一上报，事件集为 14 个而非 6 个）。后端总是带出该字段（false 也带）。
    */
   adjustBpRawEvents: boolean;
+  /**
+   * AppsFlyer OneLink 子域名（如 `bpocmk001.onelink.me`），一个包一个。非空才会在该包注册 App Links，
+   * 改动需重新打包才生效。后端总是带出，空串 = 未配置。跨渠道唯一由服务端校验。
+   */
+  afOneLinkHost: string;
 }
 
 /**
@@ -238,6 +243,11 @@ export interface ChannelInput {
   adjustEvents?: Record<string, string>;
   /** BP 原始事件开关（见 Channel.adjustBpRawEvents 注释）；表单总是提交显式布尔值。 */
   adjustBpRawEvents?: boolean;
+  /**
+   * AF OneLink 子域名（见 Channel.afOneLinkHost 注释）。更新时 undefined = 不改，"" = 清空；
+   * 表单提交总是带规范化后的值（含空串，否则清空不生效）。
+   */
+  afOneLinkHost?: string;
 }
 
 /**

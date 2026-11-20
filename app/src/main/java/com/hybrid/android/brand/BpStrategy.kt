@@ -21,7 +21,7 @@ import org.json.JSONObject
  *  - billDetail               → status==0 时上报 AddToCart
  *  - loginAndRegisterV4       → LOGIN / COMPLETE_REGISTRATION
  *  - onResume                 → 未首存且停留钱包页时强制刷新钱包页
- *  - bingo://deposit-success-back → 已首存时上报 AddToCart
+ *  - bingo://deposit-success-back（或包级 <applicationId>://deposit-success-back）→ 已首存时上报 AddToCart
  *  - shouldOverrideUrl        → 站内直载 / 站外系统浏览器 / intent:// 处理
  */
 class BpStrategy : BrandStrategy {
@@ -49,7 +49,8 @@ class BpStrategy : BrandStrategy {
     }
 
     override fun onDeepLinkIntent(uri: Uri, host: BrandHost) {
-        if (uri.scheme == BuildConfig.DEEPLINK_SCHEME) {
+        // 品牌级 scheme（存量 H5 写死的 bingo://）与包级 scheme（= applicationId）都认
+        if (uri.scheme == BuildConfig.DEEPLINK_SCHEME || uri.scheme == BuildConfig.APPLICATION_ID) {
             if (uri.host == "deposit-success-back" && firstDepositFlag == true) {
                 host.sendAFEvent("AddToCart")
             }

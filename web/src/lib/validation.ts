@@ -19,6 +19,33 @@ const APPID_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/; // 反域名包名，�
 const PAL_RE = /^\d{6,}$/; // 现网 pal_code 都是长数字串
 const SIGNING_KEY_RE = /^[a-z][a-z0-9_-]{0,31}$/; // 签名 key ID：小写字母开头，字母数字/下划线/连字符，≤32 位
 
+const AF_ONELINK_HOST_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.onelink\.me$/;
+
+/**
+ * AF OneLink 子域名规范化（与服务端一致）：
+ * trim + 转小写 → 去掉开头 http(s):// → 在第一个 `/`、`?`、`#` 处截断。
+ * 运营可能直接粘贴整条 OneLink 链接（`https://bpocmk001.onelink.me/ABCD?pid=x` → `bpocmk001.onelink.me`）。
+ * 纯函数；不做合法性判断（见 validateAfOneLinkHost）。
+ */
+export function normalizeAfOneLinkHost(raw: string): string {
+  let v = (raw ?? '').trim().toLowerCase();
+  v = v.replace(/^https?:\/\//, '');
+  const cut = v.search(/[/?#]/);
+  if (cut >= 0) v = v.slice(0, cut);
+  return v;
+}
+
+/**
+ * AF OneLink 子域名校验：入参可为原始输入，内部先规范化。
+ * 空合法（未配置）；非空须匹配 `xxx.onelink.me`。返回错误信息或 null。
+ * 跨渠道唯一由服务端校验，此处不查。
+ */
+export function validateAfOneLinkHost(raw: string): string | null {
+  const v = normalizeAfOneLinkHost(raw);
+  if (!v) return null;
+  return AF_ONELINK_HOST_RE.test(v) ? null : '格式应为 xxx.onelink.me';
+}
+
 /**
  * 合成 flavor：基础 flavor + 可选商店后缀（下划线连接）。
  * 无商店（storeCode 为空）时行为不变，等于基础 flavor。
@@ -110,6 +137,11 @@ export function checkFormat(input: ChannelInput, baseFlavor?: string): FieldErro
   const signingKey = (input.signingKey ?? '').trim();
   if (signingKey && !SIGNING_KEY_RE.test(signingKey)) {
     errors.push({ field: 'signingKey', message: '签名 key ID 须小写字母开头，仅含字母数字/下划线/连字符（≤32 位）' });
+  }
+
+  const afErr = validateAfOneLinkHost(input.afOneLinkHost ?? '');
+  if (afErr) {
+    errors.push({ field: 'afOneLinkHost', message: afErr });
   }
 
   return errors;
