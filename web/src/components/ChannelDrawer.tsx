@@ -580,6 +580,7 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
                 placeholder="?channel=fb&lang=en"
                 value={form.extraQuery ?? ''}
                 onChange={(e) => set('extraQuery', e.target.value)}
+                disabled={!canEditDomain}
               />
               {loadUrlPreview && (
                 <div className="mt-1 text-[11.5px] text-muted break-all">
