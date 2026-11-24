@@ -20,7 +20,7 @@ const listingExtraQueryMaxLen = extraQueryMaxLen
 
 // normalizeListingExtraQuery 校验并规范化 B 面自定义附加参数，规则见 normalizeExtraQuery。
 func normalizeListingExtraQuery(raw string) (string, error) {
-	return normalizeExtraQuery(raw, "B 面附加参数", "参考渠道包 PAL_CODE")
+	return normalizeExtraQuery(raw, "B 面附加参数", "参考渠道包 PAL_CODE", nil)
 }
 
 // repoListingFilter 把 handler 传来的原始筛选参数规范化为 repo 过滤器。

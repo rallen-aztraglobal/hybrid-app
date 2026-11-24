@@ -7,8 +7,11 @@ import org.json.JSONObject
  * 域名解析的最终结果，对应 docs/admin/02-domain-failover.md 状态机的三个出口。
  */
 sealed class ResolveResult {
-    /** STEP2 命中：拿到可加载的完整 URL（已拼接 palcode）。 */
-    data class Loadable(val url: String, val domain: String) : ResolveResult()
+    /**
+     * STEP2 命中：拿到可加载的完整 URL（已拼接 palcode 与附加参数）。
+     * [extraQuery] 同一来源的附加参数，供推送 deeplink / 弹窗相对链接复用（见 [appendExtraQuery]）。
+     */
+    data class Loadable(val url: String, val domain: String, val extraQuery: String = "") : ResolveResult()
 
     /** STEP3 判定 B：设备能上公网但我方域名/服务全挂 → 「服务暂时不可用」。 */
     object ServiceDown : ResolveResult()

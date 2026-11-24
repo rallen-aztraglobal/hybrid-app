@@ -14,6 +14,12 @@ interface BrandHost {
     /** 当前品牌的站点域名（BuildConfig.DOMAIN） */
     val domain: String
 
+    /**
+     * 后台配置的落地页附加参数（规范化 query 串，无前导 `?`；空 = 无），随运行时配置下发。
+     * 站内相对链接（弹窗等）拼 palcode 后再带上它，与首屏加载一致。默认空。
+     */
+    val extraQuery: String get() = ""
+
     /** WebView 最近一次访问的 URL */
     val currentPath: String?
 

@@ -495,7 +495,7 @@ function validate(form: ListingFormState, editing: boolean): string[] {
   const pal = form.palCode.trim();
   if (!pal) errors.push('参考渠道包 PAL_CODE 必填');
   else if (!/^\d+$/.test(pal)) errors.push('参考渠道包 PAL_CODE 应为纯数字串');
-  const extraError = validateExtraQuery(form.extraQuery, 'B 面附加参数', '参考渠道包 PAL_CODE');
+  const extraError = validateExtraQuery(form.extraQuery, 'B 面附加参数', '参考渠道包 PAL_CODE', {});
   if (extraError) errors.push(extraError);
   if (!form.useBrandDomains) {
     const de = validateLandingDomains(form.domains);

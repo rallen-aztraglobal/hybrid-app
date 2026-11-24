@@ -640,7 +640,7 @@ class PopupManager(
     // ============================== 跳转 / H5 / 杂项 ==============================
 
     private fun openLink(popup: Popup, card: PopupCard) {
-        val action = LinkResolver.resolve(popup.openMode, card.linkUrl, host.domain, BuildConfig.PAL_CODE) ?: return
+        val action = LinkResolver.resolve(popup.openMode, card.linkUrl, host.domain, BuildConfig.PAL_CODE, host.extraQuery) ?: return
         when (action) {
             is LinkAction.LoadInWebView ->
                 if (action.external) host.openWebUrl(action.url) else host.webView.loadUrl(host.decorateLoadUrl(action.url))

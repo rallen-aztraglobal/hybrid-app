@@ -56,6 +56,7 @@ import com.hybrid.android.domain.DomainResolver
 import com.hybrid.android.domain.ErrorKind
 import com.hybrid.android.domain.ErrorView
 import com.hybrid.android.domain.ResolveResult
+import com.hybrid.android.domain.appendExtraQuery
 import com.hybrid.android.popup.PopupManager
 import com.hybrid.android.popup.PopupRuntime
 import com.hybrid.android.push.HybridMessagingService
@@ -136,6 +137,9 @@ class WebViewActivity : ComponentActivity(), BrandHost {
     // 解析完成前回落 BuildConfig.DOMAIN（仅作占位，不作为加载数据源）。
     private var resolvedDomain: String? = null
     override val domain: String get() = resolvedDomain ?: BuildConfig.DOMAIN
+    /** 最近一次解析命中的附加参数（与 [resolvedDomain] 同来源），推送 deeplink / 弹窗相对链接复用。 */
+    private var resolvedExtraQuery: String = ""
+    override val extraQuery: String get() = resolvedExtraQuery
     override val currentPath: String? get() = currentPathValue
     override val webView: WebView get() = _webView
     override fun putEventValue(key: String, value: Any) { eventValues[key] = value }
@@ -516,6 +520,7 @@ class WebViewActivity : ComponentActivity(), BrandHost {
             when (val r = domainResolver.resolve()) {
                 is ResolveResult.Loadable -> {
                     resolvedDomain = r.domain // 供 BrandStrategy 同源判断使用
+                    resolvedExtraQuery = r.extraQuery
                     errorView.visibility = View.GONE
                     if (splashImageView.visibility != View.VISIBLE) {
                         splashImageView.alpha = 1f
@@ -528,7 +533,7 @@ class WebViewActivity : ComponentActivity(), BrandHost {
                         ?.takeIf { it.isNotBlank() }
                         ?.let { path ->
                             val cleanPath = if (path.startsWith("/")) path else "/$path"
-                            "${r.domain}$cleanPath?palcode=${BuildConfig.PAL_CODE}"
+                            appendExtraQuery("${r.domain}$cleanPath?palcode=${BuildConfig.PAL_CODE}", r.extraQuery)
                                 .also {
                                     Log.d("HybridPush", "推送 deeplink 加载: $it")
                                     strategy.onPushOpen(path, r.domain, this@WebViewActivity)
@@ -674,7 +679,7 @@ class WebViewActivity : ComponentActivity(), BrandHost {
             if (domain != null) {
                 // 已有解析好的域名：直接拼 URL 加载，无需重走容灾（域名已验活）
                 val cleanPath = if (pushPath.startsWith("/")) pushPath else "/$pushPath"
-                val url = "$domain$cleanPath?palcode=${BuildConfig.PAL_CODE}"
+                val url = appendExtraQuery("$domain$cleanPath?palcode=${BuildConfig.PAL_CODE}", resolvedExtraQuery)
                 Log.d("HybridPush", "推送 deeplink（快路径）加载: $url")
                 strategy.onPushOpen(pushPath, domain, this)
                 _webView.loadUrl(decorateLoadUrl(url))

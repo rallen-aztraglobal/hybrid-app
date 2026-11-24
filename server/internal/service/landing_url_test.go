@@ -42,6 +42,15 @@ func TestNormalizeChannelExtraQuery(t *testing.T) {
 	if _, err := normalizeChannelExtraQuery("?palcode=1"); err == nil {
 		t.Fatal("渠道附加参数写 palcode 应被拒绝")
 	}
+	for _, in := range []string{"?appSource=x", "?a=1&APPSOURCE=x", "?app%53ource=x"} {
+		if _, err := normalizeChannelExtraQuery(in); err == nil {
+			t.Errorf("渠道附加参数写 appSource 应被拒绝: %q", in)
+		}
+	}
+	// 上架包不用 appSource，不受限制。
+	if got, err := normalizeListingExtraQuery("?appSource=x"); err != nil || got != "appSource=x" {
+		t.Errorf("上架包附加参数 appSource 应放行: %q, %v", got, err)
+	}
 }
 
 // TestChannelExtraQueryRoundTrip：渠道附加参数保存 → 回显 → 运行时配置 → CDN 快照 → 构建清单；

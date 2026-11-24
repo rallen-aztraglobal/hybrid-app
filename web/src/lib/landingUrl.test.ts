@@ -24,5 +24,7 @@ describe('validateExtraQuery', () => {
     expect(validateExtraQuery('?pal%63ode=1', 'B 面附加参数', '参考渠道包 PAL_CODE')).toContain('参考渠道包 PAL_CODE');
     expect(validateExtraQuery('?=1')).toContain('缺少参数名');
     expect(validateExtraQuery('?a=100%')).toContain('%25');
+    expect(validateExtraQuery('?APPSOURCE=x')).toContain('appSource');
+    expect(validateExtraQuery('?appSource=x', 'B 面附加参数', '参考渠道包 PAL_CODE', {})).toBeNull();
   });
 });

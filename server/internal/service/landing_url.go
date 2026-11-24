@@ -65,7 +65,8 @@ func queryParamName(seg string) string {
 }
 
 // normalizeExtraQuery 校验并规范化自定义附加参数。label 用于错误提示（如「附加参数」），
-// palcodeField 是提示运营 palcode 应填写的字段名。
+// palcodeField 是提示运营 palcode 应填写的字段名；reserved 是额外禁止的参数名（大小写不敏感），
+// 值为禁止原因。
 //
 // 运营直接从 ? 开始手输（如 "?channel=fb&lang=en"），前导 ?/& 可有可无。规范化规则：
 //   - 去空白与前导 ?，丢弃空段（"a=1&&b=2&" → "a=1&b=2"），保留运营输入的参数顺序；
@@ -75,7 +76,7 @@ func queryParamName(seg string) string {
 //     重复出现时 web 取哪个值不确定。
 //
 // 空串合法，表示不加附加参数。
-func normalizeExtraQuery(raw, label, palcodeField string) (string, error) {
+func normalizeExtraQuery(raw, label, palcodeField string, reserved map[string]string) (string, error) {
 	s := strings.TrimLeft(strings.TrimSpace(raw), "?&")
 	if s == "" {
 		return "", nil
@@ -100,6 +101,11 @@ func normalizeExtraQuery(raw, label, palcodeField string) (string, error) {
 		if strings.EqualFold(strings.TrimSpace(key), "palcode") {
 			return "", errBadRequest(fmt.Sprintf("%s里不能再写 palcode，请填在「%s」字段", label, palcodeField))
 		}
+		for name, why := range reserved {
+			if strings.EqualFold(strings.TrimSpace(key), name) {
+				return "", errBadRequest(fmt.Sprintf("%s里不能写 %s：%s", label, name, why))
+			}
+		}
 		pairs = append(pairs, escaped)
 	}
 	out := strings.Join(pairs, "&")
@@ -109,9 +115,16 @@ func normalizeExtraQuery(raw, label, palcodeField string) (string, error) {
 	return out, nil
 }
 
+// channelReservedParams 渠道附加参数里禁止出现的参数名：由 APK 自行追加，运营填了会顶掉 App 的值。
+// appSource：BP 原始事件模式下 APK 追加 appSource=mktApp（H5 白名单值），URL 已带则不再追加
+// （见 app/.../track/BpRawAdjustTracker.appendAppSource），填错会让 H5 一个事件都不发。
+var channelReservedParams = map[string]string{
+	"appSource": "由 App 自动追加（BP 原始事件模式），手填会导致事件不上报",
+}
+
 // normalizeChannelExtraQuery 校验并规范化渠道包的自定义附加参数，规则见 normalizeExtraQuery。
 func normalizeChannelExtraQuery(raw string) (string, error) {
-	return normalizeExtraQuery(raw, "附加参数", "PAL_CODE")
+	return normalizeExtraQuery(raw, "附加参数", "PAL_CODE", channelReservedParams)
 }
 
 // escapeQuerySegment 对一个 key=value 段做「最小转义」：RFC 3986 query 允许的字符原样保留，

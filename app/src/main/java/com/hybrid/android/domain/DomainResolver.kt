@@ -72,7 +72,7 @@ class DomainResolver(
         if (hit != null) {
             val url = buildLoadUrl(hit, palCode, selection.extraQuery)
             Log.d(tag, "STEP2 命中 $hit → 加载 $url")
-            return@withContext ResolveResult.Loadable(url, domainOrigin(hit))
+            return@withContext ResolveResult.Loadable(url, domainOrigin(hit), selection.extraQuery)
         }
 
         // STEP3：清单耗尽 → 中立探针裁决 A / B。

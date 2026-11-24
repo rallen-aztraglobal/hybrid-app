@@ -154,6 +154,8 @@ class DomainResolverTest {
             val st = store()
             val result = resolver(gate = true, prober = prober, store = st).resolve() as ResolveResult.Loadable
             assertEquals(expected, result.url)
+            // 推送 / 弹窗复用同一组附加参数。
+            assertEquals("channel=fb&lang=en", result.extraQuery)
             // 附加参数随运行时配置写进缓存，下次拉取失败也能带上。
             assertEquals("channel=fb&lang=en", st.readCachedConfig()?.extraQuery)
         }

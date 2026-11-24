@@ -318,7 +318,7 @@ CREATE TABLE audit_log (
 - 子渠道、上架包关闭域名继承后，可填写带路径的 HTTPS URL（如 `https://www.bingoplus.com/gc/strategy-user`），保存、回显、运行时配置及 CLI 兜底均保留路径、query 与 fragment；品牌默认域名维持纯域名语义。同 host 仍按重复域名处理。
 - 支持路径的渠道 APK 在完整 URL 上添加/替换 `palcode`，不额外添加路径斜杠；探测与同源判断使用站点根域名。旧版 APK 需要更新到包含此逻辑的版本，之后修改落地页 URL 可运行时生效。
 - **附加参数**（`channel.extra_query` / `listing_app.extra_query`，选填）：运营从 `?` 开始手输（如 `?channel=fb&lang=en`），服务端规范化（去前导 `?`/空段、保留顺序、非法字符转 `%XX`、禁止 `palcode`、≤1024 字符）。与域名是否继承无关，主备域名都带。最终链接 = 域名 URL + `palcode` + 附加参数，规则见 [landing_url.go](../../server/internal/service/landing_url.go)：
-  - 渠道包：随 `/api/app/config` 的 `extraQuery` 下发（并经 manifest 烧进 `bootstrap.json` 作首启兜底），APK 拼接，保存后下次启动生效；不认识该字段的旧 APK 忽略它，行为不变。
+  - 渠道包：随 `/api/app/config` 的 `extraQuery` 下发（并经 manifest 烧进 `bootstrap.json` 作首启兜底），APK 拼接，保存后下次启动生效；不认识该字段的旧 APK 忽略它，行为不变。推送 deeplink 与弹窗站内相对链接同样带上（链接已带的同名参数以链接为准）。渠道附加参数另禁止 `appSource`（BP 原始事件模式由 App 追加 `appSource=mktApp`，手填会顶掉白名单值）。
   - 上架包：服务端拼好整条 B 面 URL 由网关下发，客户端原样打开。
 - 保存时**实时探测一次**，给出健康提示（不通也允许保存，但红色告警）；
 - 保存成功 → 触发重新生成 `/api/app/config` 的 CDN 静态快照。

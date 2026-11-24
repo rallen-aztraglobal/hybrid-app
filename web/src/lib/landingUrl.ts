@@ -52,12 +52,23 @@ function queryParamName(seg: string): string {
   }
 }
 
+/** 渠道附加参数禁止的参数名（与后端 channelReservedParams 一致）：由 App 自动追加。 */
+export const CHANNEL_RESERVED_PARAMS: Record<string, string> = {
+  appSource: '由 App 自动追加（BP 原始事件模式），手填会导致事件不上报',
+};
+
 /**
- * 附加参数轻量校验（与后端 normalizeExtraQuery 对齐，后端为准）。
+ * 附加参数轻量校验（与后端 normalizeExtraQuery 对齐，后端为准）。默认按渠道包口径。
  * @param label 错误提示里的字段名，如「附加参数」「B 面附加参数」
  * @param palcodeField 提示 palcode 应填写的字段名
+ * @param reserved 额外禁止的参数名 → 原因（上架包传 {}）
  */
-export function validateExtraQuery(raw: string, label = '附加参数', palcodeField = 'PAL_CODE'): string | null {
+export function validateExtraQuery(
+  raw: string,
+  label = '附加参数',
+  palcodeField = 'PAL_CODE',
+  reserved: Record<string, string> = CHANNEL_RESERVED_PARAMS,
+): string | null {
   for (const seg of splitExtraQuery(raw)) {
     const escaped = escapeQuerySegment(seg);
     if (escaped === null) return `${label}「${seg}」有误：% 后须跟两位十六进制（要表示 % 本身请写 %25）`;
@@ -65,6 +76,9 @@ export function validateExtraQuery(raw: string, label = '附加参数', palcodeF
     if (!key) return `${label}「${seg}」缺少参数名`;
     if (key.toLowerCase() === 'palcode') {
       return `${label}里不能再写 palcode，请填在「${palcodeField}」字段`;
+    }
+    for (const [name, why] of Object.entries(reserved)) {
+      if (key.toLowerCase() === name.toLowerCase()) return `${label}里不能写 ${name}：${why}`;
     }
   }
   return null;

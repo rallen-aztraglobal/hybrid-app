@@ -22,6 +22,15 @@ class MiscPopupTest {
         assertEquals(LinkAction.LoadInWebView("https://site.com/promo?palcode=ap01"), LinkResolver.resolve("webview", "/promo", d, "ap01"))
         assertEquals(LinkAction.LoadInWebView("https://site.com/p?a=1&palcode=ap01#x"), LinkResolver.resolve("webview", "/p?a=1#x", d, "ap01"))
         assertEquals(LinkAction.LoadInWebView("https://other.com/a", external = true), LinkResolver.resolve("webview", "https://other.com/a", d, "ap01"))
+        // 附加参数只拼到站内相对链接，绝对链接不动。
+        assertEquals(
+            LinkAction.LoadInWebView("https://site.com/p?a=1&palcode=ap01&channel=fb#x"),
+            LinkResolver.resolve("webview", "/p?a=1#x", d, "ap01", "channel=fb"),
+        )
+        assertEquals(
+            LinkAction.LoadInWebView("https://other.com/a", external = true),
+            LinkResolver.resolve("webview", "https://other.com/a", d, "ap01", "channel=fb"),
+        )
         assertEquals(LinkAction.OpenBrowser("https://other.com/a"), LinkResolver.resolve("browser", "https://other.com/a", d, "ap01"))
         assertNull(LinkResolver.resolve("browser", "/path", d, "ap01"))
         assertNull(LinkResolver.resolve("webview", "", d, "ap01"))

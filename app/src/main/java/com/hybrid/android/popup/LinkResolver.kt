@@ -1,5 +1,7 @@
 package com.hybrid.android.popup
 
+import com.hybrid.android.domain.appendExtraQuery
+
 /** 点击后的动作（契约 §7.7）。 */
 sealed class LinkAction {
     /**
@@ -21,7 +23,8 @@ object LinkResolver {
     /** 链接对该 openMode 是否可点；空或非法 → false（整图不可点，仅可关闭）。 */
     fun isClickable(openMode: String, link: String): Boolean = resolve(openMode, link, "https://x", "") != null
 
-    fun resolve(openMode: String, link: String, domain: String, palcode: String): LinkAction? {
+    /** @param extraQuery 后台附加参数，拼在相对链接的 palcode 之后（见 appendExtraQuery）；绝对链接不动。 */
+    fun resolve(openMode: String, link: String, domain: String, palcode: String, extraQuery: String = ""): LinkAction? {
         val l = link.trim()
         if (l.isEmpty()) return null
         return when (openMode) {
@@ -32,7 +35,9 @@ object LinkResolver {
                 else -> null
             }
             else -> when { // webview（含未知取值按 webview 处理）
-                isRelative(l) -> LinkAction.LoadInWebView(appendPalcode(domain.trimEnd('/') + l, palcode))
+                isRelative(l) -> LinkAction.LoadInWebView(
+                    appendExtraQuery(appendPalcode(domain.trimEnd('/') + l, palcode), extraQuery),
+                )
                 isHttp(l) -> LinkAction.LoadInWebView(l, external = true)
                 else -> null
             }
