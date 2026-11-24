@@ -44,7 +44,8 @@
 ## 3. 数据模型（migration 000006）
 
 - `listing_app`：`brand_id`（继承品牌域名）· `(platform,bundle_id)` 唯一 · `gate_enabled` 总开关 · `open_mode`（B 面打开方式：`internal` 内开=原生 WebView / `external` 外开=系统浏览器，默认 internal）· `af_dev_key/af_app_id` · `adjust_app_token/adjust_events`（复用 ADR-0013）· `use_brand_domains`。
-- `listing_domain`：B 面域名覆盖，`position` 0 主 / 1..n 备（`use_brand_domains=false` 时生效）。
+- `listing_domain`：B 面域名覆盖，`position` 0 主 / 1..n 备（`use_brand_domains=false` 时生效）；可带落地页路径（如 `https://www.bingoplus.com/gc/strategy-user`）。
+- B 面 URL = 生效主域名 URL + `palcode=<pal_code>` + `extra_query`（附加参数），纯域名补根路径 `/`、带路径不补，规则与渠道包一致（见 [01 §5.7](./01-architecture.md)）。
 - `listing_gate`：`countries / timezones / ip_allow_cidrs / ip_deny_cidrs`（一对一）。
 - `listing_gate_log`：判定流水 `ip/country/timezone/decision/reason`（排查用）。
 

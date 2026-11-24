@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hybrid-app/cli/internal/manifest"
@@ -131,7 +132,7 @@ func TestRenderManifestWritesBootstrapAndCSV(t *testing.T) {
 		ConfigURL:    "https://cdn.example.com/app/config",
 		BrandDomains: []string{"https://arenaplus.ph", "https://ap-backup.net"},
 		Channels: []manifest.Channel{
-			{Flavor: "ap01018", ApplicationId: "com.arenaplus.ap01018", PalCode: "111", AppName: "ArenaPlus", UseBrandDomains: true, ResZipURL: "x"},
+			{Flavor: "ap01018", ApplicationId: "com.arenaplus.ap01018", PalCode: "111", AppName: "ArenaPlus", UseBrandDomains: true, ResZipURL: "x", ExtraQuery: "channel=fb&lang=en"},
 			{Flavor: "ap01034", ApplicationId: "com.arenaplus.ap01034", PalCode: "222", AppName: "Arena Plus", UseBrandDomains: false, Domains: []string{"https://special.ph/gc/strategy-user"}},
 		},
 	}
@@ -167,12 +168,23 @@ func TestRenderManifestWritesBootstrapAndCSV(t *testing.T) {
 	if len(bs.DefaultDomains) != 2 || bs.DefaultDomains[0] != "https://arenaplus.ph" {
 		t.Errorf("ap01018 应继承品牌域名: %+v", bs.DefaultDomains)
 	}
+	if bs.ExtraQuery != "channel=fb&lang=en" {
+		t.Errorf("ap01018 bootstrap 应带附加参数，实得 %q", bs.ExtraQuery)
+	}
 
 	// bootstrap.json：ap01034 用覆盖域名。
 	var bs2 manifest.Bootstrap
 	readJSON(t, r.FlavorBootstrap("ap", "ap01034"), &bs2)
 	if len(bs2.DefaultDomains) != 1 || bs2.DefaultDomains[0] != "https://special.ph/gc/strategy-user" {
 		t.Errorf("ap01034 应用覆盖域名: %+v", bs2.DefaultDomains)
+	}
+	// 未配置附加参数时不写该字段，bootstrap.json 与加字段前字节一致。
+	raw2, err := os.ReadFile(r.FlavorBootstrap("ap", "ap01034"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw2), "extraQuery") {
+		t.Errorf("未配置附加参数不应写 extraQuery 字段: %s", raw2)
 	}
 
 	// res 已解压。

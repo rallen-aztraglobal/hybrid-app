@@ -35,6 +35,8 @@ type CreateChannelInput struct {
 	// AfOneLinkHost：AppsFlyer OneLink 子域名，可选，未传/空 = 未配置。规范化与格式校验见
 	// normalizeAfOneLinkHost，跨渠道唯一。
 	AfOneLinkHost string `json:"afOneLinkHost"`
+	// ExtraQuery：落地页自定义附加参数，选填，运营从 ? 开始手输（见 normalizeChannelExtraQuery）。
+	ExtraQuery string `json:"extraQuery"`
 }
 
 // UpdateChannelInput 修改渠道入参（指针字段表示可选更新）。
@@ -67,6 +69,8 @@ type UpdateChannelInput struct {
 	AdjustBpRawEvents *bool `json:"adjustBpRawEvents"`
 	// AfOneLinkHost：未传 = 不改动；传 "" = 清空（该包不再注册 App Links）；其它值规范化后校验格式与唯一（排除自身）。
 	AfOneLinkHost *string `json:"afOneLinkHost"`
+	// ExtraQuery：未传 = 不改动；传 "" = 清空；其它值规范化后保存（见 normalizeChannelExtraQuery）。
+	ExtraQuery *string `json:"extraQuery"`
 }
 
 // ListChannels 列表查询，并为每条渠道填充 latestApkUrl（按 flavor 取最近成功构建产物，ADR-0008）。
@@ -110,6 +114,10 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 		return nil, err
 	}
 	afHost, err := normalizeAfOneLinkHost(in.AfOneLinkHost)
+	if err != nil {
+		return nil, err
+	}
+	extraQuery, err := normalizeChannelExtraQuery(in.ExtraQuery)
 	if err != nil {
 		return nil, err
 	}
@@ -181,6 +189,7 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 		AdjustEvents:    model.AdjustEvents(in.AdjustEvents),
 		HMSEnabled:      in.HMSEnabled,
 		AfOneLinkHost:   afHost,
+		ExtraQuery:      extraQuery,
 	}
 	if in.AdjustBpRawEvents != nil {
 		ch.AdjustBpRawEvents = *in.AdjustBpRawEvents
@@ -300,6 +309,14 @@ func (s *Service) UpdateChannel(ctx context.Context, id uint64, in UpdateChannel
 			return nil, err
 		}
 		ch.AfOneLinkHost = host
+	}
+	// ExtraQuery：未传 = 不改动；传 "" = 清空。保存后 regenSnapshot 会把新值带进运行时配置。
+	if in.ExtraQuery != nil {
+		q, err := normalizeChannelExtraQuery(*in.ExtraQuery)
+		if err != nil {
+			return nil, err
+		}
+		ch.ExtraQuery = q
 	}
 	if in.Status != nil {
 		st := *in.Status

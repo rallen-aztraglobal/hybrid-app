@@ -37,7 +37,7 @@ type GateRequest struct {
 // 绝不返回判定原因、命中的规则、国家码等任何可反推规则的信息——审核方也会调这个接口。
 type GateResponse struct {
 	Mode     string `json:"mode"`               // "A" | "B"
-	URL      string `json:"url,omitempty"`      // 仅 mode=B 时有值：B 面完整地址（主域名 + /?palcode= + 自定义附加参数，客户端原样打开）
+	URL      string `json:"url,omitempty"`      // 仅 mode=B 时有值：B 面完整地址（主域名/落地页 URL + palcode + 自定义附加参数，客户端原样打开）
 	OpenMode string `json:"openMode,omitempty"` // 仅 mode=B 时有值："internal"（内开）| "external"（外开）
 }
 
@@ -411,7 +411,8 @@ func (s *Service) DeleteListing(ctx context.Context, id uint64) error {
 // ————————————————————————————————————————————————————————————
 
 // SetListingDomains 设置上架包 B 面域名覆盖；inheritBrand=true 表示切回继承品牌。
-// 复用 channel 的域名校验（domainutil）与探测（probeAll），行为一致。
+// 复用 channel 的域名校验（domainutil）与探测（probeAll），行为一致：独立配置可带落地页路径，
+// 网关下发时在完整 URL 上拼 palcode 与附加参数（见 buildLandingURL）。
 func (s *Service) SetListingDomains(ctx context.Context, id uint64, inheritBrand bool, inputs []domainutil.DomainInput) (*SetDomainsResult, error) {
 	l, err := s.repo.GetListing(ctx, id)
 	if err != nil {
@@ -430,7 +431,7 @@ func (s *Service) SetListingDomains(ctx context.Context, id uint64, inheritBrand
 		return &SetDomainsResult{Domains: eff}, nil
 	}
 
-	normalized, err := domainutil.Validate(inputs)
+	normalized, err := domainutil.ValidateLandingURLs(inputs)
 	if err != nil {
 		return nil, &Error{Code: http.StatusBadRequest, Message: "域名校验失败: " + err.Error()}
 	}

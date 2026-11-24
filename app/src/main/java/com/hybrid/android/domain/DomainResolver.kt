@@ -11,7 +11,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrl
 
 /** STEP0 本机网络闸门，抽成接口以便测试替身。 */
 fun interface NetworkGate {
@@ -71,19 +70,7 @@ class DomainResolver(
         // 内容域名是第三方站，不保证有 /healthz（如 baidu.com/healthz=404 会被误判不可用）。
         val hit = probePreferPrimary(selection.domains, "/")
         if (hit != null) {
-            val target = hit.toHttpUrl()
-            val url = target.newBuilder()
-                .apply {
-                    // OkHttp 按编码后的名称删除；先按解码值识别，再移除每种原始写法。
-                    target.encodedQuery?.split('&')?.forEachIndexed { index, parameter ->
-                        if (target.queryParameterName(index) == "palcode") {
-                            removeAllEncodedQueryParameters(parameter.substringBefore('='))
-                        }
-                    }
-                }
-                .addQueryParameter("palcode", palCode)
-                .build()
-                .toString()
+            val url = buildLoadUrl(hit, palCode, selection.extraQuery)
             Log.d(tag, "STEP2 命中 $hit → 加载 $url")
             return@withContext ResolveResult.Loadable(url, domainOrigin(hit))
         }

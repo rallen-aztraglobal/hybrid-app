@@ -3641,11 +3641,15 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "domains": {
-                    "description": "[主, 备用1..3]，按 position 升序",
+                    "description": "[主, 备用1..3]，按 position 升序；渠道独立配置可带落地页路径",
                     "type": "array",
                     "items": {
                         "type": "string"
                     }
+                },
+                "extraQuery": {
+                    "description": "ExtraQuery 落地页自定义附加参数（规范化后的 query 串、无前导 ?；空串 = 无）。\nAPK 命中域名后加载 ${域名URL}?palcode=X\u0026\u003cExtraQuery\u003e；不认识该字段的旧 APK 忽略它、行为不变。",
+                    "type": "string"
                 },
                 "palcode": {
                     "description": "渠道 PAL_CODE（回显，APK 拼 /?palcode= 用，可跨品牌重复）",
@@ -3785,6 +3789,10 @@ const docTemplate = `{
                 "brandCode": {
                     "type": "string"
                 },
+                "extraQuery": {
+                    "description": "ExtraQuery：落地页自定义附加参数，选填，运营从 ? 开始手输（见 normalizeChannelExtraQuery）。",
+                    "type": "string"
+                },
                 "flavorName": {
                     "type": "string"
                 },
@@ -3839,7 +3847,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "url": {
-                    "description": "仅 mode=B 时有值：B 面完整地址（主域名 + /?palcode= + 自定义附加参数，客户端原样打开）",
+                    "description": "仅 mode=B 时有值：B 面完整地址（主域名/落地页 URL + palcode + 自定义附加参数，客户端原样打开）",
                     "type": "string"
                 }
             }
@@ -3880,6 +3888,10 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "extraQuery": {
+                    "description": "ExtraQuery：落地页自定义附加参数（已规范化），CLI 写进 bootstrap.json 作首启兜底；\n运行时以 /api/app/config 下发的值为准。空 = 无，omitempty 不下发。",
+                    "type": "string"
                 },
                 "flavorName": {
                     "type": "string"
@@ -4299,6 +4311,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "appName": {
+                    "type": "string"
+                },
+                "extraQuery": {
+                    "description": "ExtraQuery：未传 = 不改动；传 \"\" = 清空；其它值规范化后保存（见 normalizeChannelExtraQuery）。",
                     "type": "string"
                 },
                 "flavorName": {

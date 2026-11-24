@@ -143,6 +143,60 @@ class DomainResolverTest {
     }
 
     @Test
+    fun `附加参数拼在palcode之后 路径与fragment保留`() = runTest {
+        for ((target, expected) in listOf(
+            "https://main.com" to "https://main.com/?palcode=palX&channel=fb&lang=en",
+            "https://www.bingoplus.com/gc/strategy-user?source=app&palcode=old#guide" to
+                "https://www.bingoplus.com/gc/strategy-user?source=app&palcode=palX&channel=fb&lang=en#guide",
+        )) {
+            val config = DomainConfig(listOf(target), "/healthz", extraQuery = "channel=fb&lang=en")
+            val prober = FakeProber(hitDomain = target, runtime = config)
+            val st = store()
+            val result = resolver(gate = true, prober = prober, store = st).resolve() as ResolveResult.Loadable
+            assertEquals(expected, result.url)
+            // 附加参数随运行时配置写进缓存，下次拉取失败也能带上。
+            assertEquals("channel=fb&lang=en", st.readCachedConfig()?.extraQuery)
+        }
+    }
+
+    @Test
+    fun `附加参数已转义原样保留 不重复编码 也不允许覆盖palcode`() = runTest {
+        val config = DomainConfig(
+            listOf("https://main.com"), "/healthz",
+            extraQuery = "tag=%E4%B8%AD%E6%96%87&name=a%20b&redirect=/home?x=1&flag&palcode=evil&pal%63ode=evil2",
+        )
+        val prober = FakeProber(hitDomain = "https://main.com", runtime = config)
+        val result = resolver(gate = true, prober = prober).resolve() as ResolveResult.Loadable
+        assertEquals(
+            "https://main.com/?palcode=palX&tag=%E4%B8%AD%E6%96%87&name=a%20b&redirect=/home?x=1&flag",
+            result.url,
+        )
+        assertEquals(listOf("palX"), result.url.toHttpUrl().queryParameterValues("palcode"))
+    }
+
+    @Test
+    fun `缓存与bootstrap兜底同样带各自来源的附加参数`() = runTest {
+        // 拉取失败 → 缓存（带参数）
+        val cachedStore = store(cached = DomainConfig(listOf("https://main.com"), "/healthz", extraQuery = "from=cache"))
+        val fromCache = resolver(gate = true, prober = FakeProber(hitDomain = "https://main.com"), store = cachedStore)
+            .resolve() as ResolveResult.Loadable
+        assertEquals("https://main.com/?palcode=palX&from=cache", fromCache.url)
+
+        // 从未成功 → bootstrap（带编译期参数）
+        val bootStore = store(
+            cached = null,
+            bootstrap = BootstrapConfig(
+                brand = "ap", appId = "com.arenaplus.ap01018", palcode = "palX",
+                configUrl = "https://cfg.example/api/app/config", probePath = "/healthz",
+                defaultDomains = listOf("https://boot.com"), extraQuery = "from=boot",
+            ),
+        )
+        val fromBoot = resolver(gate = true, prober = FakeProber(hitDomain = "https://boot.com"), store = bootStore)
+            .resolve() as ResolveResult.Loadable
+        assertEquals("https://boot.com/?palcode=palX&from=boot", fromBoot.url)
+    }
+
+    @Test
     fun `ADR-0009 拉配置用 appId 加载 URL 仍用 palcode`() = runTest {
         val prober = FakeProber(hitDomain = "https://main.com")
         val r = resolver(

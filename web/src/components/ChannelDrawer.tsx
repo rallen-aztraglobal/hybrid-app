@@ -18,6 +18,7 @@ import { PERM } from '@/lib/permissions';
 import { friendlyNotFoundMessage } from '@/lib/api';
 import { validateChannel, composeFlavor, normalizeAfOneLinkHost, type FieldError } from '@/lib/validation';
 import { loadImageFile, urlToDataUrl } from '@/lib/icon';
+import { previewLandingUrl } from '@/lib/landingUrl';
 import { shortFingerprint } from '@/lib/text';
 import { cn } from '@/lib/cn';
 import { Button, Note, SectionHeading, Select, Switch } from './ui';
@@ -141,6 +142,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
         adjustEvents: editChannel.adjustEvents ?? {},
         adjustBpRawEvents: editChannel.adjustBpRawEvents ?? false,
         afOneLinkHost: editChannel.afOneLinkHost ?? '',
+        // 存的是规范化值（无前导 ?），回显补上 ?，与输入习惯一致。
+        extraQuery: editChannel.extraQuery ? `?${editChannel.extraQuery}` : '',
       });
       setIcon(emptyIconState(editChannel.iconMasterUrl ?? null));
       setSplash(editChannel.splashUrl ?? null);
@@ -154,6 +157,16 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
   }, [target, editChannel, brandMeta.code, brandHms]);
 
   const open = target !== null;
+
+  // 加载链接预览：生效域名里第一个启用的主域名 + palcode + 附加参数（与 APK buildLoadUrl 同口径）。
+  const loadUrlPreview = useMemo(() => {
+    const list = form.useBrandDomains ? inheritedDomains : (form.domains ?? []);
+    const primary = [...list]
+      .sort((a, b) => a.position - b.position)
+      .find((d) => d.enabled && d.url.trim());
+    if (!primary) return null;
+    return previewLandingUrl(primary.url.trim(), form.palCode.trim(), form.extraQuery ?? '');
+  }, [form.useBrandDomains, inheritedDomains, form.domains, form.palCode, form.extraQuery]);
 
   // 实时校验（含唯一性）。仅在用户触碰过后展示，避免初始就标红。
   // baseFlavor 传给格式校验（避免合成 flavor 的下划线被误判非法）；
@@ -237,6 +250,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
       hmsEnabled: defaultHmsEnabled(brandMeta.code, '', brandHms),
       // OneLink 子域名一个包一个（服务端跨渠道唯一），复制不带，避免撞唯一。
       afOneLinkHost: '',
+      // 附加参数不唯一，随域名配置一起复制。
+      extraQuery: src.extraQuery ? `?${src.extraQuery}` : '',
     });
     setTouched(false);
     setHmsTouched(false);
@@ -298,6 +313,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
       signingKey: form.signingKey?.trim() ?? '',
       // 总是带规范化后的值（含空串），清空才能生效。
       afOneLinkHost: normalizeAfOneLinkHost(form.afOneLinkHost ?? ''),
+      // 总是带（含空串），清空才能生效。
+      extraQuery: form.extraQuery?.trim() ?? '',
       // 开关总有确定值：保存即把该渠道固化为显式配置，之后不再随默认规则漂移。
       hmsEnabled: form.hmsEnabled ?? false,
     };
@@ -553,11 +570,29 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
               <div className="text-[11.5px] text-muted">当前账号无域名编辑权限（domain:edit），此区块为只读展示。</div>
             )}
 
+            <Field
+              label="附加参数"
+              hint="选填，从 ? 开始写，拼在 palcode 之后；继承域名时同样生效，主备域名都会带上"
+              error={errOf('extraQuery')}
+            >
+              <input
+                className="field-input mono"
+                placeholder="?channel=fb&lang=en"
+                value={form.extraQuery ?? ''}
+                onChange={(e) => set('extraQuery', e.target.value)}
+              />
+              {loadUrlPreview && (
+                <div className="mt-1 text-[11.5px] text-muted break-all">
+                  加载链接预览：<span className="mono text-ink-2">{loadUrlPreview}</span>
+                </div>
+              )}
+            </Field>
+
             <Note>
               <InfoIcon className="w-[17px] h-[17px] flex-none mt-0.5" style={{ color: 'var(--brand)' }} />
               <div>
                 APK 启动按 <b>主 → 备用</b> 顺序探测，命中后加载{' '}
-                配置的完整 URL（保留路径并附加 <span className="mono">palcode</span> 参数）。只有<b>确认域名故障</b>才切换；本机断网只提示「网络异常」<b>不乱换</b>。域名可在后台随时热更；支持路径的 APK 下次启动即可生效。
+                配置的完整 URL（保留路径，拼上 <span className="mono">palcode</span> 与附加参数）。附加参数保存后下次启动生效，需包含本功能的 APK 版本。只有<b>确认域名故障</b>才切换；本机断网只提示「网络异常」<b>不乱换</b>。域名可在后台随时热更；支持路径的 APK 下次启动即可生效。
               </div>
             </Note>
           </div>
@@ -751,6 +786,7 @@ function blankForm(brandCode: BrandMeta['code']): ChannelInput {
     adjustEvents: {},
     adjustBpRawEvents: false,
     afOneLinkHost: '',
+    extraQuery: '',
     liveVersion: '',
   };
 }

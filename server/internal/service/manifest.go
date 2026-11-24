@@ -59,6 +59,9 @@ type ManifestChannel struct {
 	// AfOneLinkHost：AppsFlyer OneLink 子域名（已规范化），原样带出；空 = 该包不注册 App Links，
 	// omitempty 不下发。
 	AfOneLinkHost string `json:"afOneLinkHost,omitempty"`
+	// ExtraQuery：落地页自定义附加参数（已规范化），CLI 写进 bootstrap.json 作首启兜底；
+	// 运行时以 /api/app/config 下发的值为准。空 = 无，omitempty 不下发。
+	ExtraQuery string `json:"extraQuery,omitempty"`
 }
 
 // CSVLine 渲染成与现有 channels/*.csv 字节级兼容的一行：flavor|applicationId|palCode|appName。
@@ -142,6 +145,7 @@ func (s *Service) BuildManifestForBrand(ctx context.Context, scope auth.Scope, b
 			SigningKey:        ch.SigningKey,
 			AdjustBpRawEvents: ch.AdjustBpRawEvents,
 			AfOneLinkHost:     ch.AfOneLinkHost,
+			ExtraQuery:        ch.ExtraQuery,
 		})
 	}
 	return out, nil

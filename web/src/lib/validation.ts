@@ -1,4 +1,5 @@
 import type { Channel, ChannelInput, DomainEntry, BrandCode } from './types';
+import { validateExtraQuery } from './landingUrl';
 
 /**
  * 校验层 —— 落实 CLAUDE.md 硬护栏 #5 与 ADR-0009（身份唯一性）+ 01-architecture.md §5.7（域名规则）。
@@ -144,6 +145,11 @@ export function checkFormat(input: ChannelInput, baseFlavor?: string): FieldErro
     errors.push({ field: 'afOneLinkHost', message: afErr });
   }
 
+  const extraErr = validateExtraQuery(input.extraQuery ?? '');
+  if (extraErr) {
+    errors.push({ field: 'extraQuery', message: extraErr });
+  }
+
   return errors;
 }
 
@@ -159,7 +165,7 @@ export function validateChannel(
 ): FieldError[] {
   const errors = [...checkFormat(input, baseFlavor), ...checkUniqueness(input, existing, selfId)];
   if (!input.useBrandDomains) {
-    const de = validateChannelDomains(input.domains ?? []);
+    const de = validateLandingDomains(input.domains ?? []);
     if (de.length) {
       errors.push({ field: 'domains', message: de[0] });
     }
@@ -211,8 +217,8 @@ export function validateDomains(domains: DomainEntry[]): string[] {
   return errors;
 }
 
-/** 子渠道独立 URL：保留路径，同时与后端的列宽、按 host 去重规则一致。 */
-export function validateChannelDomains(domains: DomainEntry[]): string[] {
+/** 子渠道 / 上架包独立 URL：保留落地页路径，同时与后端的列宽、按 host 去重规则一致。 */
+export function validateLandingDomains(domains: DomainEntry[]): string[] {
   const errors = validateDomains(domains);
   if (errors.length) return errors;
   const seenHosts = new Set<string>();

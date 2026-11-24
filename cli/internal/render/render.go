@@ -118,6 +118,7 @@ func RenderManifest(ctx context.Context, r *repo.Repo, src api.ManifestSource, m
 			ConfigURL:      m.ConfigURL,
 			Palcode:        ch.PalCode,
 			DefaultDomains: ch.EffectiveDomains(m.BrandDomains),
+			ExtraQuery:     ch.ExtraQuery,
 		}
 		if err := writeBootstrap(r, m.Brand, ch.Flavor, bs, opt); err != nil {
 			return res, err

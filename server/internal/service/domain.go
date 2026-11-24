@@ -75,7 +75,7 @@ func (s *Service) SetChannelDomains(ctx context.Context, channelID uint64, inher
 		return &SetDomainsResult{Domains: eff}, nil
 	}
 
-	normalized, err := domainutil.ValidateChannelURLs(inputs)
+	normalized, err := domainutil.ValidateLandingURLs(inputs)
 	if err != nil {
 		return nil, &Error{Code: http.StatusBadRequest, Message: "域名校验失败: " + err.Error()}
 	}

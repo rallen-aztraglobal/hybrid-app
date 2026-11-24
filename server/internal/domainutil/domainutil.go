@@ -44,9 +44,9 @@ func Validate(inputs []DomainInput) ([]Normalized, error) {
 	return validate(inputs, false)
 }
 
-// ValidateChannelURLs 沿用域名校验规则，但为子渠道独立配置保留完整路径、query 与 fragment。
-// 品牌默认域名、上架包仍使用 Validate 的纯域名语义。
-func ValidateChannelURLs(inputs []DomainInput) ([]Normalized, error) {
+// ValidateLandingURLs 沿用域名校验规则，但保留完整落地页路径、query 与 fragment。
+// 用于子渠道独立配置与上架包 B 面独立配置；品牌默认域名仍使用 Validate 的纯域名语义。
+func ValidateLandingURLs(inputs []DomainInput) ([]Normalized, error) {
 	return validate(inputs, true)
 }
 

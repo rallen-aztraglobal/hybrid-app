@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestValidateChannelURLs(t *testing.T) {
+func TestValidateLandingURLs(t *testing.T) {
 	for _, tt := range []struct {
 		name, input, want string
 	}{
@@ -16,7 +16,7 @@ func TestValidateChannelURLs(t *testing.T) {
 		{"纯域名兼容旧格式", "https://EXAMPLE.com/", "https://example.com"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := ValidateChannelURLs([]DomainInput{{Position: 0, URL: tt.input, Enabled: true}})
+			got, err := ValidateLandingURLs([]DomainInput{{Position: 0, URL: tt.input, Enabled: true}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -37,7 +37,7 @@ func TestValidateChannelURLs(t *testing.T) {
 			{Position: 1, URL: "https://EXAMPLE.com/backup", Enabled: true},
 		},
 	} {
-		if _, err := ValidateChannelURLs(inputs); err == nil {
+		if _, err := ValidateLandingURLs(inputs); err == nil {
 			t.Errorf("无效配置应被拒绝: %+v", inputs)
 		}
 	}

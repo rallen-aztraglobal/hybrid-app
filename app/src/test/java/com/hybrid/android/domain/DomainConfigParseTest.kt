@@ -67,6 +67,21 @@ class DomainConfigParseTest {
     }
 
     @Test
+    fun `解析附加参数 缺失或null视为无 并随缓存往返`() {
+        val cfg = DomainConfig.parse("""{"domains":["https://a.com"],"extraQuery":" ?channel=fb&lang=en "}""")!!
+        assertEquals("channel=fb&lang=en", cfg.extraQuery)
+        assertEquals("channel=fb&lang=en", DomainConfig.parse(cfg.toJson())!!.extraQuery)
+        // 旧后端 / 旧版本缓存没有该字段。
+        assertEquals("", DomainConfig.parse("""{"domains":["https://a.com"]}""")!!.extraQuery)
+        assertEquals("", DomainConfig.parse("""{"domains":["https://a.com"],"extraQuery":null}""")!!.extraQuery)
+        assertEquals(
+            "from=boot",
+            BootstrapConfig.parse("""{"defaultDomains":["https://a.com"],"extraQuery":"from=boot"}""")!!.extraQuery,
+        )
+        assertEquals("", BootstrapConfig.parse("""{"defaultDomains":["https://a.com"]}""")!!.extraQuery)
+    }
+
+    @Test
     fun `最多保留 4 个域名`() {
         val body = """{"domains":["https://1.com","https://2.com","https://3.com","https://4.com","https://5.com"]}"""
         val cfg = DomainConfig.parse(body)!!

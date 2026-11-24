@@ -16,7 +16,10 @@ import (
 type AppConfig struct {
 	AppID         string   `json:"appId"`         // = applicationId（解析键）
 	Palcode       string   `json:"palcode"`       // 渠道 PAL_CODE（回显，APK 拼 /?palcode= 用，可跨品牌重复）
-	Domains       []string `json:"domains"`       // [主, 备用1..3]，按 position 升序
+	Domains       []string `json:"domains"`       // [主, 备用1..3]，按 position 升序；渠道独立配置可带落地页路径
+	// ExtraQuery 落地页自定义附加参数（规范化后的 query 串、无前导 ?；空串 = 无）。
+	// APK 命中域名后加载 ${域名URL}?palcode=X&<ExtraQuery>；不认识该字段的旧 APK 忽略它、行为不变。
+	ExtraQuery string `json:"extraQuery"`
 	ProbePath     string   `json:"probePath"`     // APK 探测「确实是我们站点」用（ADR-0003）
 	ConfigVersion int64    `json:"configVersion"` // 渠道 updated_at 时间戳，单调递增便于客户端判新
 	TTLSeconds    int      `json:"ttlSeconds"`    // 建议缓存秒数
@@ -42,6 +45,7 @@ func (s *Service) AppConfigForAppId(ctx context.Context, appID string) (*AppConf
 		AppID:         ch.ApplicationID,
 		Palcode:       ch.PalCode,
 		Domains:       domains,
+		ExtraQuery:    ch.ExtraQuery,
 		ProbePath:     s.cfg.DefaultProbePath,
 		ConfigVersion: ch.UpdatedAt.Unix(),
 		TTLSeconds:    s.cfg.AppConfigTTLSecs,

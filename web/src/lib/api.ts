@@ -1,4 +1,5 @@
 import { normalizeAfOneLinkHost } from './validation';
+import { escapeQuerySegment, splitExtraQuery } from './landingUrl';
 import type {
   AdminUser,
   AdminUserInput,
@@ -307,6 +308,8 @@ interface ChannelDTO {
   adjustBpRawEvents?: boolean | null;
   /** AF OneLink 子域名；后端总是带出，空串 = 未配置。 */
   afOneLinkHost?: string | null;
+  /** 落地页附加参数；后端总是带出，空串 = 无。 */
+  extraQuery?: string | null;
 }
 function adaptChannel(c: ChannelDTO, brandHint?: BrandCode): Channel {
   const brandCode = (c.brandCode ?? c.brand?.code ?? brandHint ?? 'ap') as BrandCode;
@@ -337,6 +340,7 @@ function adaptChannel(c: ChannelDTO, brandHint?: BrandCode): Channel {
     adjustEvents: c.adjustEvents && Object.keys(c.adjustEvents).length ? c.adjustEvents : undefined,
     adjustBpRawEvents: c.adjustBpRawEvents ?? false,
     afOneLinkHost: c.afOneLinkHost ?? '',
+    extraQuery: c.extraQuery || undefined,
   };
 }
 
@@ -597,6 +601,7 @@ export const channelApi = {
             adjustEvents: input.adjustEvents ?? {},
             adjustBpRawEvents: input.adjustBpRawEvents ?? false,
             afOneLinkHost: normalizeAfOneLinkHost(input.afOneLinkHost ?? ''),
+            extraQuery: input.extraQuery?.trim() ?? '',
           }),
         });
         const ch = adaptChannel(created, input.brandCode);
@@ -634,6 +639,8 @@ export const channelApi = {
             ...(input.afOneLinkHost === undefined
               ? {}
               : { afOneLinkHost: normalizeAfOneLinkHost(input.afOneLinkHost) }),
+            // 附加参数：同上，undefined = 不改、"" = 清空。
+            ...(input.extraQuery === undefined ? {} : { extraQuery: input.extraQuery.trim() }),
           }),
         });
         const ch = adaptChannel(updated, input.brandCode);
@@ -644,6 +651,7 @@ export const channelApi = {
         const next = { ...inputToChannel(input), id };
         // mock 复刻后端语义：afOneLinkHost 未传 = 保留原值。
         if (input.afOneLinkHost === undefined) next.afOneLinkHost = mockDb.getChannel(id)?.afOneLinkHost ?? '';
+        if (input.extraQuery === undefined) next.extraQuery = mockDb.getChannel(id)?.extraQuery;
         return mockDb.upsertChannel(next);
       },
     );
@@ -1730,6 +1738,11 @@ function inputToChannel(input: ChannelInput): Channel {
     adjustEvents: input.adjustEvents && Object.keys(input.adjustEvents).length ? input.adjustEvents : undefined,
     adjustBpRawEvents: input.adjustBpRawEvents ?? false,
     afOneLinkHost: normalizeAfOneLinkHost(input.afOneLinkHost ?? ''),
+    // mock 复刻后端规范化：去前导 ?/&、空段，最小转义。
+    extraQuery:
+      splitExtraQuery(input.extraQuery ?? '')
+        .map((seg) => escapeQuerySegment(seg) ?? seg)
+        .join('&') || undefined,
   };
 }
 

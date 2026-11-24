@@ -21,7 +21,8 @@ import type {
 } from '@/lib/types';
 import { BRAND_META, BRAND_ORDER } from '@/lib/brands';
 import { FORCED_A_COUNTRIES, parseLines } from '@/lib/listingMeta';
-import { validateDomains } from '@/lib/validation';
+import { validateLandingDomains } from '@/lib/validation';
+import { previewLandingUrl, validateExtraQuery } from '@/lib/landingUrl';
 import { useBrands, useListings, useSaveListing } from '@/hooks/queries';
 import { useAuthStore } from '@/store/authStore';
 import { PERM } from '@/lib/permissions';
@@ -156,12 +157,12 @@ export function ListingDrawer({
       .sort((a, b) => a.position - b.position)
       .find((d) => d.enabled && d.url.trim());
     if (!primary) return null;
-    return previewBSideUrl(primary.url.trim(), form.palCode.trim(), form.extraQuery);
+    return previewLandingUrl(primary.url.trim(), form.palCode.trim(), form.extraQuery);
   }, [form.useBrandDomains, inheritedDomains, form.domains, form.palCode, form.extraQuery]);
 
   const domainError = useMemo(() => {
     if (form.useBrandDomains) return null;
-    return validateDomains(form.domains)[0] ?? null;
+    return validateLandingDomains(form.domains)[0] ?? null;
   }, [form.useBrandDomains, form.domains]);
 
   async function submit() {
@@ -357,6 +358,9 @@ export function ListingDrawer({
             ) : (
               <>
                 <DomainEditor domains={form.domains} onChange={(next) => set('domains', next)} />
+                <div className="text-[11.5px] text-muted mb-2">
+                  支持带路径的 HTTPS URL，如 https://www.bingoplus.com/gc/strategy-user；B 面链接在该地址上拼 palcode 与附加参数。
+                </div>
                 {domainError && <div className="text-[12px] text-down mb-2">{domainError}</div>}
               </>
             )}
@@ -491,78 +495,14 @@ function validate(form: ListingFormState, editing: boolean): string[] {
   const pal = form.palCode.trim();
   if (!pal) errors.push('参考渠道包 PAL_CODE 必填');
   else if (!/^\d+$/.test(pal)) errors.push('参考渠道包 PAL_CODE 应为纯数字串');
-  const extraError = validateExtraQuery(form.extraQuery);
+  const extraError = validateExtraQuery(form.extraQuery, 'B 面附加参数', '参考渠道包 PAL_CODE');
   if (extraError) errors.push(extraError);
   if (!form.useBrandDomains) {
-    const de = validateDomains(form.domains);
+    const de = validateLandingDomains(form.domains);
     if (de.length) errors.push(de[0]);
   }
   if (form.gateEnabled && form.countries.filter((c) => c.trim()).length === 0) {
     errors.push('开启 AB 面前必须配置国家白名单');
   }
   return errors;
-}
-
-/** 去掉前导 ?/& 与空段，按输入顺序拆成 key=value 段。 */
-function splitExtraQuery(raw: string): string[] {
-  return raw.trim().replace(/^[?&]+/, '').split('&').filter(Boolean);
-}
-
-/** RFC 3986 query 可直接出现的字符（与后端 isQueryChar 一致）。 */
-const QUERY_CHAR = /[A-Za-z0-9\-._~!$'()*+,;=:@/?]/;
-
-/**
- * 对一段做「最小转义」，与后端 escapeQuerySegment 同口径：合法字符原样保留，空格/中文/# 等转 %XX；
- * 已有的 %XX 保留，悬空 % 返回 null（后端会拒绝）。
- */
-function escapeQuerySegment(seg: string): string | null {
-  let out = '';
-  for (let i = 0; i < seg.length; i++) {
-    const c = seg[i];
-    if (c === '%') {
-      if (!/^[0-9A-Fa-f]{2}$/.test(seg.slice(i + 1, i + 3))) return null;
-      out += seg.slice(i, i + 3);
-      i += 2;
-    } else if (QUERY_CHAR.test(c)) {
-      out += c;
-    } else {
-      // 代理对（emoji 等）要整体编码，单独编码半个会抛错。
-      const cp = seg.codePointAt(i)!;
-      const ch = String.fromCodePoint(cp);
-      out += encodeURIComponent(ch);
-      i += ch.length - 1;
-    }
-  }
-  return out;
-}
-
-/** 附加参数轻量校验（与后端 normalizeListingExtraQuery 对齐，后端为准）。 */
-function validateExtraQuery(raw: string): string | null {
-  for (const seg of splitExtraQuery(raw)) {
-    const escaped = escapeQuerySegment(seg);
-    if (escaped === null) return `B 面附加参数「${seg}」有误：% 后须跟两位十六进制（要表示 % 本身请写 %25）`;
-    const rawKey = escaped.split('=')[0].replace(/\+/g, ' ');
-    let key = rawKey;
-    try {
-      key = decodeURIComponent(rawKey);
-    } catch {
-      // %FF 之类非 UTF-8 序列：后端按字节放行，这里不拦，只按原样比较。
-    }
-    key = key.trim();
-    if (!key) return `B 面附加参数「${seg}」缺少参数名`;
-    if (key.toLowerCase() === 'palcode') {
-      return 'B 面附加参数里不能再写 palcode，请填在「参考渠道包 PAL_CODE」字段';
-    }
-  }
-  return null;
-}
-
-/** 拼 B 面链接预览，口径同后端 buildListingBSideURL：${主域名}/?palcode=X&附加参数（已转义）。 */
-function previewBSideUrl(domain: string, palCode: string, extraQuery: string): string {
-  const extra = splitExtraQuery(extraQuery)
-    .map((seg) => escapeQuerySegment(seg) ?? seg)
-    .join('&');
-  const parts = [palCode ? `palcode=${encodeURIComponent(palCode)}` : '', extra].filter(Boolean);
-  if (!parts.length) return domain;
-  return `${domain.replace(/\/+$/, '')}/?${parts.join('&')}`;
 }

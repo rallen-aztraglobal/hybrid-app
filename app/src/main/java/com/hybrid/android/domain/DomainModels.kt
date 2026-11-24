@@ -52,20 +52,23 @@ enum class ProbeError {
 }
 
 /**
- * 运行时配置端点 `GET ${configUrl}?palcode=` 的响应。
+ * 运行时配置端点 `GET ${configUrl}?appId=` 的响应。
  * 形如 docs/admin/01-architecture.md §5.6：
- * `{ "palcode": "...", "domains": [...], "probePath": "/healthz", "configVersion": 42, "ttlSeconds": 600 }`
+ * `{ "palcode": "...", "domains": [...], "extraQuery": "channel=fb", "probePath": "/healthz", "configVersion": 42, "ttlSeconds": 600 }`
  */
 data class DomainConfig(
     val domains: List<String>,
     val probePath: String,
     val configVersion: Int = 0,
+    /** 落地页自定义附加参数（服务端已规范化的 query 串，无前导 `?`；空 = 无），见 [buildLoadUrl]。 */
+    val extraQuery: String = "",
 ) {
-    /** 序列化进本地缓存（连同 probePath/version 一起持久化，保证缓存自洽）。 */
+    /** 序列化进本地缓存（连同 probePath/version/附加参数一起持久化，保证缓存自洽）。 */
     fun toJson(): String = JSONObject().apply {
         put("domains", JSONArray(domains))
         put("probePath", probePath)
         put("configVersion", configVersion)
+        put("extraQuery", extraQuery)
     }.toString()
 
     companion object {
@@ -85,11 +88,16 @@ data class DomainConfig(
                 domains = httpsOnly.take(MAX_DOMAINS),
                 probePath = json.optString("probePath", fallbackProbePath).ifBlank { fallbackProbePath },
                 configVersion = json.optInt("configVersion", 0),
+                extraQuery = parseExtraQuery(json),
             )
         }.getOrNull()
 
         /** 主域名 + 最多 3 个备用 = 4。 */
         const val MAX_DOMAINS = 4
+
+        /** 读 `extraQuery`：缺失/null（旧后端、旧缓存）= 无附加参数。 */
+        internal fun parseExtraQuery(json: JSONObject): String =
+            if (json.isNull("extraQuery")) "" else json.optString("extraQuery", "").trim().trimStart('?', '&')
     }
 }
 
@@ -106,6 +114,8 @@ data class BootstrapConfig(
     val configUrl: String,
     val probePath: String,
     val defaultDomains: List<String>,
+    /** 编译期烧录的落地页附加参数（首启兜底；运行时以 [DomainConfig.extraQuery] 为准）。 */
+    val extraQuery: String = "",
 ) {
     companion object {
         fun parse(body: String): BootstrapConfig? = runCatching {
@@ -121,6 +131,7 @@ data class BootstrapConfig(
                 configUrl = json.optString("configUrl", "").trimEnd('/'),
                 probePath = json.optString("probePath", "/healthz").ifBlank { "/healthz" },
                 defaultDomains = domains.take(DomainConfig.MAX_DOMAINS),
+                extraQuery = DomainConfig.parseExtraQuery(json),
             )
         }.getOrNull()
     }

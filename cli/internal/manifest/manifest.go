@@ -86,6 +86,9 @@ type Channel struct {
 	// 服务端已规范化（小写、纯 host）。空串 = 未配置，CLI 渲染 appsflyer-onelink.json 时跳过
 	// 此渠道（该包不生成 OneLink App Links intent-filter）。
 	AfOneLinkHost string `json:"afOneLinkHost,omitempty"`
+	// ExtraQuery 落地页自定义附加参数（服务端已规范化的 query 串、无前导 ?；空 = 无）。
+	// 写进 bootstrap.json 作首启兜底，运行时以 /api/app/config 下发的值为准。
+	ExtraQuery string `json:"extraQuery,omitempty"`
 }
 
 // OneLinkEntry 是 app/appsflyer-onelink.json 中单个 applicationId 对应的 OneLink 配置。
@@ -156,6 +159,9 @@ type Bootstrap struct {
 	ConfigURL      string   `json:"configUrl"`
 	Palcode        string   `json:"palcode"`
 	DefaultDomains []string `json:"defaultDomains"`
+	// ExtraQuery 落地页自定义附加参数（首启兜底；运行时以 /api/app/config 为准）。空则不写，
+	// 保持未配置渠道的 bootstrap.json 字节不变。
+	ExtraQuery string `json:"extraQuery,omitempty"`
 }
 
 // AppConfig 是 `GET /api/app/config?appId=` 的响应（APK 公开消费，ADR-0009 解析键改 appId）。

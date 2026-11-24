@@ -200,6 +200,11 @@ export interface Channel {
    * 改动需重新打包才生效。后端总是带出，空串 = 未配置。跨渠道唯一由服务端校验。
    */
   afOneLinkHost: string;
+  /**
+   * 落地页自定义附加参数（后端规范化后、不带前导 ?，如 `channel=fb&lang=en`）；空/缺省 = 无。
+   * 随运行时配置下发，APK 加载 `${域名URL}?palcode=X&<附加参数>`，保存即生效、无需重新打包。
+   */
+  extraQuery?: string;
 }
 
 /**
@@ -248,6 +253,10 @@ export interface ChannelInput {
    * 表单提交总是带规范化后的值（含空串，否则清空不生效）。
    */
   afOneLinkHost?: string;
+  /**
+   * 落地页自定义附加参数（见 Channel.extraQuery），运营从 ? 开始手输。更新时 undefined = 不改，"" = 清空。
+   */
+  extraQuery?: string;
 }
 
 /**

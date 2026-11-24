@@ -146,6 +146,11 @@ type Channel struct {
 	// 跨渠道唯一（service 层校验，空串不参与唯一）。CLI 据此渲染 App Links intent-filter；
 	// 空串 = 未配置，该包不注册 App Links。只存规范化后的 host。JSON 不带 omitempty，空串也显式带出。
 	AfOneLinkHost string `gorm:"column:af_onelink_host;type:varchar(128);not null;default:''" json:"afOneLinkHost"`
+	// ExtraQuery：落地页自定义附加参数（选填），存规范化后的 query 串、不带前导 ?，如 "channel=fb&lang=en"。
+	// 与域名是否继承品牌无关，随 /api/app/config 运行时下发（兼随 manifest 烧进 bootstrap.json 兜底），
+	// APK 加载 ${域名URL}?palcode=X&<ExtraQuery>，改参数只需后台保存、不用重新打包。
+	// palcode 只能由 PalCode 字段提供，此处禁止出现。JSON 不带 omitempty，空串也显式带出。
+	ExtraQuery string `gorm:"column:extra_query;type:varchar(1024);not null;default:''" json:"extraQuery"`
 
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 	UpdatedAt time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
