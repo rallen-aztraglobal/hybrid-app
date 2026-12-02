@@ -151,6 +151,15 @@ type ListingApp struct {
 	// GateEnabled=false 时该包永远走 A 面，此字段虽仍可保存但不会被下发/生效。
 	OpenMode string `gorm:"column:open_mode;type:varchar(16);not null;default:'internal'" json:"openMode"`
 
+	// AdsConfig 广告位配置，JSON 字符串存储（与 PushCampaign.ExtraData 同一套路，兼容 sqlite 与 mysql）。
+	//
+	// 形状见 service.ListingAds：{"ads":{四个广告位 + rules},"popup":{判 B 弹窗的文案配图}}。
+	// 用一个 JSON 列而不是建子表：结构固定、不需要按行查询，建表反而更难改。
+	//
+	// **为空字符串时网关响应与没有这个字段时完全一致**（ads/popup 都是 omitempty），
+	// 不配置就等于这个功能不存在 —— 这是它能安全上线、不影响任何现有包的前提。
+	AdsConfig string `gorm:"column:ads_config;type:text" json:"adsConfig"`
+
 	// AppsFlyer 归因。DevKey 按账号维度、AppID 按应用维度（iOS 形如 id123456789，Android 为包名）。
 	// 均可空 = 该包未接 AF。A 面也初始化 SDK（避免「集成了却不用」在审核侧显得可疑）。
 	AfDevKey string `gorm:"column:af_dev_key;type:varchar(64)" json:"afDevKey"`

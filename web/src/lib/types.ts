@@ -554,3 +554,51 @@ export interface ListingCampaignSendResult {
     byApp: Record<string, number>;
   };
 }
+
+// ———————————————————————————————————————————————
+// 上架包广告位配置
+//
+// 形状与服务端 service.ListingAds 一一对应，也与客户端读的 JSON 一致 ——
+// Console 填什么，App 里就是什么，中间不做转换。
+// ———————————————————————————————————————————————
+
+/** 一条素材：一张图 + 一个落地地址。两个都留空 = 这个位不投放。 */
+export interface AdCreative {
+  imageUrl: string;
+  clickUrl: string;
+  /** 只有底部横幅用，逻辑像素。 */
+  height?: number;
+}
+
+/** 插屏与强制看广告的节奏。每一项服务端都会校验范围。 */
+export interface AdRules {
+  launchDelaySeconds: number;
+  periodicIntervalSeconds: number;
+  periodicMinHands: number;
+  postResultDelaySeconds: number;
+  closeDelaySeconds: number;
+  rewardChips: number;
+  rewardCooldownSeconds: number;
+  rewardSessionCap: number;
+}
+
+export interface AdSlots {
+  bannerBottom?: AdCreative;
+  interstitialLaunch?: AdCreative;
+  interstitialPeriodic?: AdCreative;
+  rewardedChips?: AdCreative;
+  rules: AdRules;
+}
+
+/** 判 B 时那张卡片的文案配图。都可空，客户端有兜底文案。 */
+export interface BPopupConfig {
+  title?: string;
+  body?: string;
+  imageUrl?: string;
+  countdownSeconds?: number;
+}
+
+export interface ListingAds {
+  ads: AdSlots;
+  popup: BPopupConfig;
+}

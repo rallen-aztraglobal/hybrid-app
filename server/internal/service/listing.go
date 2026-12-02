@@ -38,6 +38,14 @@ type GateResponse struct {
 	Mode     string `json:"mode"`               // "A" | "B"
 	URL      string `json:"url,omitempty"`      // 仅 mode=B 时有值：B 面完整地址（主域名 + /?palcode=，客户端原样打开）
 	OpenMode string `json:"openMode,omitempty"` // 仅 mode=B 时有值："internal"（内开）| "external"（外开）
+
+	// Ads 是 A 面自有广告素材。**A 面 B 面都下发** —— 判 A 的用户同样看广告，
+	// 那正是接广告的意义。没配置时为 nil，整个字段不出现在 JSON 里。
+	Ads *AdSlots `json:"ads,omitempty"`
+
+	// Popup 是判 B 时那张卡片的文案配图，仅 mode=B 时下发。不配就 nil，
+	// 客户端用内置兜底文案。
+	Popup *BPopup `json:"popup,omitempty"`
 }
 
 // EvaluateListingGate 是公开网关端点的核心编排。
@@ -82,8 +90,11 @@ func (s *Service) EvaluateListingGate(ctx context.Context, req GateRequest) (*Ga
 
 	s.logGate(ctx, listing.ID, req, country, decision.Mode, decision.Reason)
 
+	// 广告素材 A 面 B 面都下发；弹窗文案只在判 B 时有意义。
+	ads, popup := adsForGate(listing.AdsConfig)
+
 	if decision.Mode != model.GateModeB {
-		return &GateResponse{Mode: model.GateModeA}, nil
+		return &GateResponse{Mode: model.GateModeA, Ads: ads}, nil
 	}
 
 	// B 面：取生效域名（覆盖优先，否则继承品牌），主域名给客户端。
@@ -91,13 +102,15 @@ func (s *Service) EvaluateListingGate(ctx context.Context, req GateRequest) (*Ga
 	if err != nil || len(domains) == 0 {
 		// 判为 B 却没有可用域名属于配置事故：安全起见退回 A，不给空 URL 让客户端裸奔。
 		s.logGate(ctx, listing.ID, req, country, model.GateModeA, "判 B 但无可用域名，降级 A")
-		return &GateResponse{Mode: model.GateModeA}, nil
+		return &GateResponse{Mode: model.GateModeA, Ads: ads}, nil
 	}
 
 	return &GateResponse{
 		Mode:     model.GateModeB,
 		URL:      buildListingBSideURL(domains[0], listing.PalCode),
 		OpenMode: model.NormalizeOpenMode(listing.OpenMode),
+		Ads:      ads,
+		Popup:    popup,
 	}, nil
 }
 

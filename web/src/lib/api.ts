@@ -17,6 +17,7 @@ import type {
   ListingCampaignSendResult,
   ListingGateLog,
   ListingGateTestResult,
+  ListingAds,
   ListingInput,
   ListingOpenMode,
   ListResult,
@@ -1109,3 +1110,82 @@ function inputToChannel(input: ChannelInput): Channel {
     adjustEvents: input.adjustEvents && Object.keys(input.adjustEvents).length ? input.adjustEvents : undefined,
   };
 }
+
+/**
+ * 上架包广告位配置。
+ *
+ * 读写的是**同一个形状**，也就是客户端最终拿到的 JSON —— Console 上填什么，
+ * App 里就是什么，中间不做字段转换。少一层映射，就少一处对不上的地方。
+ */
+/**
+ * 广告配置的本地兜底。
+ *
+ * 线上服务端要等下次发版才有 /listings/:id/ads，在那之前这个端点会 404。
+ * 没有兜底的话，抽屉里的「广告」一节就是一行读不出来的报错 —— 既不能看也不能试。
+ * 所以这里存一份进内存：界面能照常走通，刷新页面就没了，不会被误当成真配置。
+ */
+const mockAdsDb = new Map<string, ListingAds>();
+
+function defaultListingAds(): ListingAds {
+  return {
+    ads: {
+      rules: {
+        launchDelaySeconds: 3,
+        periodicIntervalSeconds: 300,
+        periodicMinHands: 3,
+        postResultDelaySeconds: 2,
+        closeDelaySeconds: 5,
+        rewardChips: 500,
+        rewardCooldownSeconds: 120,
+        rewardSessionCap: 5,
+      },
+    },
+    popup: { countdownSeconds: 5 },
+  };
+}
+
+export const listingAdsApi = {
+  /** 读配置。没配过时服务端返回一套默认节奏 + 空素材。 */
+  get(id: string): Promise<ListingAds> {
+    return withFallback(
+      () => request<ListingAds>(`/listings/${id}/ads`),
+      () => mockAdsDb.get(id) ?? defaultListingAds(),
+    );
+  },
+
+  /** 整份覆盖保存。校验在服务端做，不过就报错，不会写半份进去。 */
+  async save(id: string, cfg: ListingAds): Promise<void> {
+    await withFallback(
+      async () => {
+        await request(`/listings/${id}/ads`, {
+          method: 'PUT',
+          body: JSON.stringify(cfg),
+        });
+        return true;
+      },
+      () => {
+        mockAdsDb.set(id, structuredClone(cfg));
+        return true;
+      },
+    );
+  },
+
+  /**
+   * 上传广告图 → 返回可直接填进 imageUrl 的 https 地址。
+   *
+   * 复用推送那边的上传端点：同样是「传张图拿个 URL」，没必要再开一个。
+   */
+  async uploadImage(file: File): Promise<string> {
+    const fd = new FormData();
+    fd.append('file', file, file.name || 'ad.png');
+    const token = getToken();
+    const res = await fetch('/api/push/upload-image', {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: fd,
+    });
+    if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status);
+    const json = (await res.json()) as ApiEnvelope<{ url: string }>;
+    return json.data.url;
+  },
+};

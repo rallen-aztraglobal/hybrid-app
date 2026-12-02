@@ -468,3 +468,51 @@ func (h *Handler) RegisterListingToken(c echo.Context) error {
 	}
 	return httpx.OK(c, map[string]any{"registered": true})
 }
+
+// ————————————————————————————————————————————————————————————
+// 上架包广告位配置
+// ————————————————————————————————————————————————————————————
+
+// GetListingAds godoc
+// @Summary  读取上架包的广告位配置
+// @Tags     listings
+// @Produce  json
+// @Param    id   path      int  true  "上架包 ID"
+// @Success  200  {object}  service.ListingAds
+// @Router   /api/listings/{id}/ads [get]
+func (h *Handler) GetListingAds(c echo.Context) error {
+	id, err := paramID(c)
+	if err != nil {
+		return httpx.Fail(c, http.StatusBadRequest, "id 不合法")
+	}
+	cfg, err := h.svc.GetListingAds(c.Request().Context(), id)
+	if err != nil {
+		return fail(c, err)
+	}
+	return httpx.OK(c, cfg)
+}
+
+// SetListingAds godoc
+// @Summary  保存上架包的广告位配置
+// @Description 整份覆盖。某个广告位的图片与落地地址都留空 = 该位不投放。
+// @Tags     listings
+// @Accept   json
+// @Produce  json
+// @Param    id    path  int                 true  "上架包 ID"
+// @Param    body  body  service.ListingAds  true  "广告位配置"
+// @Success  200
+// @Router   /api/listings/{id}/ads [put]
+func (h *Handler) SetListingAds(c echo.Context) error {
+	id, err := paramID(c)
+	if err != nil {
+		return httpx.Fail(c, http.StatusBadRequest, "id 不合法")
+	}
+	var req service.ListingAds
+	if err := c.Bind(&req); err != nil {
+		return httpx.Fail(c, http.StatusBadRequest, "请求参数解析失败")
+	}
+	if err := h.svc.SetListingAds(c.Request().Context(), id, req); err != nil {
+		return fail(c, err)
+	}
+	return httpx.OK(c, map[string]any{"ok": true})
+}

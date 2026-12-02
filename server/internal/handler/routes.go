@@ -72,6 +72,8 @@ func (h *Handler) Register(e *echo.Echo) {
 	api.PUT("/listings/:id/domains", h.SetListingDomains, operator)
 	api.PUT("/listings/:id/gate", h.SetListingGate, operator)
 	api.POST("/listings/:id/gate/test", h.TestListingGate, operator) // 后台试算判定
+	api.GET("/listings/:id/ads", h.GetListingAds, viewer)
+	api.PUT("/listings/:id/ads", h.SetListingAds, operator)
 	api.GET("/listings/:id/gate/logs", h.ListGateLogs, viewer)       // 判定流水排查
 
 	// 上架包推送（复用推送管线，但强制只发 B 面设备；独立 Firebase 项目）。

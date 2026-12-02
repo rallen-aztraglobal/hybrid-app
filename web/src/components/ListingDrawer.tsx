@@ -29,6 +29,7 @@ import { CloseIcon, SaveCheckIcon } from './icons';
 import { Field } from './FormField';
 import { DomainEditor } from './DomainEditor';
 import { AdjustSection } from './AdjustSection';
+import { ListingAdsSection } from './ListingAdsSection';
 import { ListingGateSection } from './ListingGateSection';
 
 interface ListingFormState {
@@ -393,6 +394,11 @@ export function ListingDrawer({
               events={form.adjustEvents}
               onEventsChange={(v) => set('adjustEvents', v)}
             />
+          </div>
+
+          {/* 5. 广告 —— 独立接口、独立保存，不跟表单主体一起提交 */}
+          <div className="section-card">
+            <ListingAdsSection listingId={editing} />
           </div>
         </div>
 

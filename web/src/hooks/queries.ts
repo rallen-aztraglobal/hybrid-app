@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { brandApi, buildApi, channelApi, listingApi, listingCampaignApi, pushApi, storeApi } from '@/lib/api';
+import { brandApi, buildApi, channelApi, listingAdsApi, listingApi, listingCampaignApi, pushApi, storeApi } from '@/lib/api';
 import type {
   BrandCode,
   BuildJobRequest,
   ChannelInput,
   DomainEntry,
+  ListingAds,
   ListingCampaignInput,
   ListingCampaignSendResult,
   ListingInput,
@@ -33,6 +34,7 @@ export const qk = {
   stores: ['stores'] as const,
   listings: ['listings'] as const,
   listingGateLogs: (id: string) => ['listings', id, 'gateLogs'] as const,
+  listingAds: (id: string) => ['listings', id, 'ads'] as const,
   listingCampaigns: ['push', 'listing-campaigns'] as const,
 };
 
@@ -293,4 +295,28 @@ export function useSendListingCampaign() {
       void qc.invalidateQueries({ queryKey: qk.listingCampaigns });
     },
   });
+}
+
+// ——— 上架包广告位配置 ———
+
+export function useListingAds(id: string | null) {
+  return useQuery({
+    queryKey: id ? qk.listingAds(id) : ['listings', 'none', 'ads'],
+    queryFn: () => listingAdsApi.get(id!),
+    enabled: !!id,
+  });
+}
+
+export function useSaveListingAds() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, cfg }: { id: string; cfg: ListingAds }) => listingAdsApi.save(id, cfg),
+    onSuccess: (_d, { id }) => {
+      void qc.invalidateQueries({ queryKey: qk.listingAds(id) });
+    },
+  });
+}
+
+export function useUploadAdImage() {
+  return useMutation({ mutationFn: (file: File) => listingAdsApi.uploadImage(file) });
 }
