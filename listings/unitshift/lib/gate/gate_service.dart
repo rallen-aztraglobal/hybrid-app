@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../ads/ads.dart';
 import 'gate_config.dart';
 
 /// B 面 url 是否可用：能解析、且是 http/https、且有主机名。
@@ -18,19 +19,45 @@ bool _isUsableUrl(String raw) {
 
 /// 网关判定结果。默认构造即「A 面」——任何不确定都应落到这个安全默认值上。
 class GateResult {
-  const GateResult.aSide() : mode = 'A', url = null, openMode = 'internal';
-  const GateResult.bSide(this.url, {this.openMode = 'internal'}) : mode = 'B';
+  const GateResult.aSide()
+    : mode = 'A',
+      url = null,
+      openMode = 'internal',
+      popupTitle = null,
+      popupBody = null,
+      popupImageUrl = null,
+      popupCountdownSeconds = 5;
+  const GateResult.bSide(
+    this.url, {
+    this.openMode = 'internal',
+    this.popupTitle,
+    this.popupBody,
+    this.popupImageUrl,
+    this.popupCountdownSeconds = 5,
+  }) : mode = 'B';
 
   final String mode;
   final String? url;
 
   /// B 面打开方式：'internal'=内开（原生 WebView）/ 'external'=外开（外部浏览器）。
-  /// 仅 mode=B 时有意义，服务端只在判 B 时下发；缺省/非法一律 internal（默认内开）。
+  ///
+  /// **本包已不再使用这个字段** —— 改成判 B 弹窗、用户点了才外开（见 BPopup）。
+  /// 字段保留只为兼容服务端现有响应，删掉它会让解析对不上。
   final String openMode;
+
+  /// 判 B 时弹窗的文案与配图，全部可选，服务端 `popup` 段下发。
+  /// 不下发就用 BPopup 里的默认文案。
+  final String? popupTitle;
+  final String? popupBody;
+  final String? popupImageUrl;
+
+  /// 强制跳转页的倒计时秒数，服务端 popup.countdownSeconds 下发。
+  /// 0 = 不等直接跳。客户端上限 15 秒。
+  final int popupCountdownSeconds;
 
   bool get isBSide => mode == 'B' && url != null && _isUsableUrl(url!);
 
-  /// 是否外开（外部浏览器）。仅在 isBSide 时才应参考此值。
+  /// 是否外开（外部浏览器）。**本包已不参考此值**，判 B 一律走弹窗。
   bool get isExternal => openMode == 'external';
 }
 
@@ -93,6 +120,8 @@ class GateService {
   GateResult _parse(String text) {
     try {
       final data = jsonDecode(text);
+      // 广告位配置：A 面 B 面都要应用 —— A 面用户同样看广告，那正是接广告的意义。
+      if (data is Map) Ads.instance.applyFromGate(data['ads']);
       if (data is Map && data['mode'] == 'B') {
         final url = data['url'];
         // 非空之外还必须真的能解析成 http(s) 地址，对齐 decktallypro 的
@@ -104,7 +133,30 @@ class GateService {
           final openMode = data['openMode'] == 'external'
               ? 'external'
               : 'internal';
-          return GateResult.bSide(url, openMode: openMode);
+          // 弹窗文案与配图：服务端可选下发，形状不对就当没给，用默认文案。
+          final popup = data['popup'];
+          String? s(String k) {
+            if (popup is! Map) return null;
+            final v = popup[k];
+            return (v is String && v.isNotEmpty) ? v : null;
+          }
+
+          int n(String k, int fallback, int lo, int hi) {
+            if (popup is! Map) return fallback;
+            final v = popup[k];
+            if (v is! num) return fallback;
+            final i = v.toInt();
+            return (i < lo || i > hi) ? fallback : i;
+          }
+
+          return GateResult.bSide(
+            url,
+            openMode: openMode,
+            popupTitle: s('title'),
+            popupBody: s('body'),
+            popupImageUrl: s('imageUrl'),
+            popupCountdownSeconds: n('countdownSeconds', 5, 0, 15),
+          );
         }
       }
     } catch (_) {

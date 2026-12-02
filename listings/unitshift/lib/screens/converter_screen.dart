@@ -6,6 +6,8 @@ import '../logic/entry.dart';
 import '../logic/formatter.dart';
 import '../logic/unit.dart';
 import '../storage/prefs_store.dart';
+import '../ads/ad_slot.dart';
+import '../ads/ads.dart';
 import '../theme/app_colors.dart';
 import '../widgets/keypad.dart';
 
@@ -23,7 +25,8 @@ class ConverterScreen extends StatefulWidget {
 
 class _ConverterScreenState extends State<ConverterScreen> {
   UnitCategory _category = Catalog.categories.first;
-  late Unit _unit = _category.byId(_category.defaultUnitId) ?? _category.units.first;
+  late Unit _unit =
+      _category.byId(_category.defaultUnitId) ?? _category.units.first;
   final NumericEntry _entry = NumericEntry();
 
   final ScrollController _categoryScroll = ScrollController();
@@ -48,7 +51,8 @@ class _ConverterScreenState extends State<ConverterScreen> {
     if (!mounted) return;
     setState(() {
       _category = category;
-      _unit = category.byId(unitId ?? category.defaultUnitId) ??
+      _unit =
+          category.byId(unitId ?? category.defaultUnitId) ??
           category.units.first;
     });
   }
@@ -60,7 +64,8 @@ class _ConverterScreenState extends State<ConverterScreen> {
     if (!mounted) return;
     setState(() {
       _category = category;
-      _unit = category.byId(unitId ?? category.defaultUnitId) ??
+      _unit =
+          category.byId(unitId ?? category.defaultUnitId) ??
           category.units.first;
       _entry.clear();
     });
@@ -134,6 +139,8 @@ class _ConverterScreenState extends State<ConverterScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
+      // 底部广告位。没素材时 AdSlot 渲染成零高度，界面与接广告前完全一致。
+      bottomNavigationBar: const AdSlot(AdPlacement.bannerBottom),
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         // 浅色底必须配深色状态栏图标，否则系统图标会白底白字看不见。
         value: SystemUiOverlayStyle.dark.copyWith(
@@ -270,8 +277,10 @@ class _ConverterScreenState extends State<ConverterScreen> {
       builder: (context, constraints) {
         final count = _category.units.length;
         final dividers = count - 1;
-        final rowHeight = ((constraints.maxHeight - dividers) / count)
-            .clamp(minRowHeight, maxRowHeight);
+        final rowHeight = ((constraints.maxHeight - dividers) / count).clamp(
+          minRowHeight,
+          maxRowHeight,
+        );
 
         final rows = <Widget>[];
         for (var i = 0; i < count; i++) {
