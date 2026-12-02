@@ -23,6 +23,10 @@ final class PushService: NSObject {
     /// 本次启动的 AB 面判定结果，取到 token 时带上上报。
     private var pendingGateMode: String?
 
+    /// 本次判定拿到的 B 面地址。推送里的 deeplink_path 是**相对路径**（服务端强制校验，
+    /// 守 ADR-0002：客户端永不内置域名），要拼在它上面才是完整地址。
+    private var bBase: URL?
+
     /// 在 didFinishLaunching 里调用：配置 Firebase、设委托、请求授权并注册 APNs。
     ///
     /// **缺 `GoogleService-Info.plist` 时必须整段跳过。** `FirebaseApp.configure()` 在
@@ -47,6 +51,7 @@ final class PushService: NSObject {
         #if canImport(FirebaseMessaging)
         Messaging.messaging().delegate = self
         #endif
+        UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { _, _ in }
         application.registerForRemoteNotifications()
     }
@@ -60,8 +65,10 @@ final class PushService: NSObject {
 
     /// 拿到 AB 面判定结果后调用：记录 mode，并尝试取 FCM token 上报。
     /// token 可能此刻尚未就绪（APNs 未回调）——MessagingDelegate 回调里会再补一次。
-    func registerWithGateMode(_ mode: String) {
+    func registerWithGateMode(_ mode: String, bUrl: URL? = nil) {
         pendingGateMode = mode
+        // 判 A 的设备不记 B 面基址 —— 推送里的相对路径就无从拼起，点了也跳不走。
+        bBase = mode == "B" ? bUrl : nil
         #if canImport(FirebaseMessaging)
         Messaging.messaging().token { [weak self] token, _ in
             guard let self, let token else { return }
@@ -107,3 +114,49 @@ extension PushService: MessagingDelegate {
     }
 }
 #endif
+
+// ——————————————— 收消息：前台横幅 + 点击跳转 ———————————————
+//
+// 原先这个类只做「注册」：拿 token 报给后端就不管了。后果是推送只有一半能用 ——
+// App 在后台时托盘里能看到（那层是系统画的），但**前台收到什么都不显示**
+// （iOS 不实现 UNUserNotificationCenterDelegate 就默认不展示），用户点通知进来
+// 也只是冷启到首页，带不了任何落地地址。
+//
+// 前台这一侧不自绘弹窗：iOS 的 willPresent 直接返回 .banner 就能让系统画出
+// 和后台一模一样的横幅，比自己在 window 上叠一个 view 稳得多。
+extension PushService: UNUserNotificationCenterDelegate {
+    /// App 在前台时收到：让系统照常展示横幅。不返回任何选项等于静默丢弃。
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        if #available(iOS 14.0, *) {
+            completionHandler([.banner, .list, .sound])
+        } else {
+            completionHandler([.alert, .sound])
+        }
+    }
+
+    /// 用户点了通知：有落地地址就外开浏览器，没有就什么都不做（App 已经打开了）。
+    func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        defer { completionHandler() }
+        let info = response.notification.request.content.userInfo
+        guard let url = resolveDeeplink(info["deeplink_path"] as? String) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    /// 相对路径 + B 面基址 → 完整地址。任何一环缺失都返回 nil，不猜不兜底。
+    ///
+    /// 判 A 的设备 bBase 是 nil —— 于是点推送什么也不会发生。后端本来就只推
+    /// last_gate_mode='B' 的设备，这里再挡一道：万一有历史 token 残留在 B 名单里，
+    /// 也不会把一台正在被审核的设备带去 B 面。
+    private func resolveDeeplink(_ path: String?) -> URL? {
+        guard let base = bBase, let path, !path.isEmpty else { return nil }
+        return URL(string: path, relativeTo: base)?.absoluteURL
+    }
+}
