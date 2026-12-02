@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'core/constants/app_strings.dart';
 import 'core/theme/app_theme.dart';
 import 'gate/gate_screen.dart';
+import 'push/push_service.dart';
 
 class HexaColorSortApp extends StatelessWidget {
   const HexaColorSortApp({super.key});
@@ -10,6 +11,8 @@ class HexaColorSortApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      // 前台推送弹窗要有 context，PushService 手上没有，靠这个 key 拿。
+      navigatorKey: PushService.navigatorKey,
       title: AppStrings.appName,
       debugShowCheckedModeBanner: false,
       theme: AppTheme.themeData,

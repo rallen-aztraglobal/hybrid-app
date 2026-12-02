@@ -1,70 +1,50 @@
 package com.larkspur.tickpad7358
 
-import android.view.KeyEvent
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.os.Build
+import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.MethodChannel
 
-/**
- * 除了标准的 FlutterActivity，这里只多做一件事：**把音量键转成计数事件**。
- *
- * 为什么值得为它写原生代码：计数器最常见的用法是手上在忙、眼睛不看屏幕
- * （盘点、点人数、观鸟）。有实体键就不用摸索屏幕上的位置，闭着眼按都不会错。
- * 这也是这一类 App 里公认的必备功能。
- *
- * 开关由 Dart 侧控制（默认关）。关着的时候一律走 super，音量键就是音量键 ——
- * 接管系统按键是件霸道的事，不该在用户没要求时发生。
- *
- * onKeyUp 也要拦：只拦 down 的话，系统仍会在抬手时弹出音量条。
- */
 class MainActivity : FlutterActivity() {
-
-    private var channel: MethodChannel? = null
-
-    /** Dart 侧的开关。false 时本类完全不介入按键。 */
-    private var countingEnabled = false
-
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).apply {
-            setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "setEnabled" -> {
-                        countingEnabled = call.arguments as? Boolean ?: false
-                        result.success(null)
-                    }
-                    else -> result.notImplemented()
-                }
-            }
-        }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        createPushChannel()
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (countingEnabled) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_UP -> {
-                    channel?.invokeMethod("count", "up")
-                    return true
-                }
-                KeyEvent.KEYCODE_VOLUME_DOWN -> {
-                    channel?.invokeMethod("count", "down")
-                    return true
-                }
-            }
-        }
-        return super.onKeyDown(keyCode, event)
+    /**
+     * 建推送通知渠道。
+     *
+     * Android 8 起，通知「响不响、震不震、弹不弹横幅、用户能不能单独关掉」全由渠道定，
+     * 发推送时带什么参数都改不了。不建渠道时 FCM 会退回它自带的兜底渠道，那个是
+     * IMPORTANCE_DEFAULT：只进托盘、不震、**不弹悬浮横幅** —— 用户不下拉通知栏就看不见。
+     *
+     * 所以这里显式建一个 IMPORTANCE_HIGH 的渠道，配合清单里的
+     * `default_notification_channel_id`，让推送能浮出来。
+     *
+     * 每次启动都调用是安全的：渠道已存在时 createNotificationChannel 只更新名称和描述，
+     * **不会**覆盖用户自己改过的重要性/声音设置（那部分一旦建好就归用户管，App 改不动）。
+     * 正因如此，渠道的 importance 只有第一次建的时候说了算 —— 以后要升级只能换新 id。
+     */
+    private fun createPushChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channel = NotificationChannel(
+            PUSH_CHANNEL_ID,
+            PUSH_CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_HIGH,
+        )
+        channel.enableVibration(true)
+        channel.enableLights(true)
+        mgr.createNotificationChannel(channel)
     }
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
-        if (countingEnabled &&
-            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
-        ) {
-            return true
-        }
-        return super.onKeyUp(keyCode, event)
-    }
+    companion object {
+        /** 与 AndroidManifest 里的 default_notification_channel_id 必须一致。所有上架包统一用这个。 */
+        private const val PUSH_CHANNEL_ID = "updates"
 
-    private companion object {
-        const val CHANNEL = "tickpad/volume_keys"
+        /** 用户在系统设置里看到的渠道名。游戏和工具通用，不按包定制 —— 好维护。 */
+        private const val PUSH_CHANNEL_NAME = "Updates"
     }
 }

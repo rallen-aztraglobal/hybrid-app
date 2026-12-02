@@ -2,7 +2,8 @@
 
 **Last updated: 2026-09-11**
 
-RepTimer ("the app") is published by Aztra Global. This policy explains what the app
+RepTimer ("the app") is published on Google Play by LO AND CO LLC (the developer account shown
+on the app's store listing). This policy explains what the app
 collects, why, and what it does not collect. It covers the Android app distributed on
 Google Play under the package name `com.quillford.reptimer7719`.
 

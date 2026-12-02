@@ -99,9 +99,12 @@ Approximate location / Collected / App functionality。申报了要能自圆其�
 Play 的内部测试轨道一旦发布，任何拿到链接的人都能装。**在把包提交给 Google 审核之前**，
 先到渠道中台核对本包 listing 的网关配置。当前值以 Console 为准，本文不复制。
 
-本包已定挂 `gp`（GameZone 深色站），`bSideChromeColor` = `0xFF1C1D27`。
-品牌是按「A 面主题配 B 面站点主题」分的：本包是深色，配深色站，A→B 切换时系统栏
-不会突然一亮。**若改挂 ap/bp（浅色站），要把该常量改回 `0xFFFFFFFF` 并重新打包。**
+本包已定挂 `bp`（BingoPlus 浅色站），`bSideChromeColor` = `0xFFFFFFFF`。
+
+**本包 A 面本体是深色主题，B 面却挂浅色站** —— 九个包按 2/2/2 分到 ap/bp/gp 时，
+三个深色主题的包里必然有一个要落到浅色品牌上。这在外开模式下毫无影响
+（B 面根本不在 App 内渲染）；万一改内开，白色边框配深色 A 面会有一次明显的亮度跳变，
+那时应重新考虑品牌归属，而不是把常量改回深色 —— 改回深色就与 bp 站本身不搭了。
 
 ## 取证依据（复核用）
 

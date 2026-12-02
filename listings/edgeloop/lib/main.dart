@@ -8,12 +8,14 @@ import 'tracking/tracking_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-    statusBarColor: Colors.transparent,
-    statusBarIconBrightness: Brightness.dark,
-    systemNavigationBarColor: AppColors.background,
-    systemNavigationBarIconBrightness: Brightness.dark,
-  ));
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+      systemNavigationBarColor: AppColors.background,
+      systemNavigationBarIconBrightness: Brightness.dark,
+    ),
+  );
 
   // 启动路径上不放任何可能卡住的原生调用 —— runApp 之前一挂就是纯黑屏、App 完全打不开。
   // 两个都故意不 await：需要结果时各自内部带超时地等。
@@ -31,6 +33,8 @@ class EdgeLoopApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      // 前台推送弹窗要有 context，PushService 手上没有，靠这个 key 拿。
+      navigatorKey: PushService.navigatorKey,
       title: 'EdgeLoop',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(

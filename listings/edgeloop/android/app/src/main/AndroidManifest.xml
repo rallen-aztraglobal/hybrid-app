@@ -33,6 +33,16 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- 状态栏小图标：不配这条 FCM 会拿满底彩色的 launcher 图标当小图标，
+             过完系统的白色蒙版就是一个白方块。 -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_notify" />
+        <!-- 渠道 id 必须和 MainActivity.PUSH_CHANNEL_ID 一致；不配这条 FCM 会用它自带的
+             兜底渠道（IMPORTANCE_DEFAULT，不弹横幅、不震动）。 -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="updates" />
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

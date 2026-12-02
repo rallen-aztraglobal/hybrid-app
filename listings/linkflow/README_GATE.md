@@ -78,7 +78,7 @@ Console → 上架包，新建一条：platform=`android`、bundleId=`com.wrenfi
 | `appsFlyerDevKey` | ✅ 账号级 key，与其余包共用（AF 按账号发，不按 App 发） |
 | `adjustAppToken` | ✅ **`r1akj2bp7xts`** —— 若改回 `TODO_` 前缀，`TrackingService` 会跳过 Adjust 初始化，全链路 no-op（不崩，只是不上报） |
 | `adjustOpenBLandingToken` | ✅ `fqjboe`（Adjust 后台 event `OpenBLanding`）—— 与上面成对生效，缺一个就整条 no-op |
-| `bSideChromeColor` | ✅ `0xFFFFFFFF`（浅色站）。**若改挂 gp 深色站，要改成 `0xFF1C1D27` 并重新打包** |
+| `bSideChromeColor` | ✅ `0xFFFFFFFF`（挂 `bp`）。当前外开，这个值用不上，见下 |
 
 Adjust 后台已给本包**单独建了 App**（名 `LinkFlow`，Android 平台 `com.wrenfield.linkflow6142`，
 store google play，reporting currency PHP，勾了「用户群仅在欧洲经济区之外」）——

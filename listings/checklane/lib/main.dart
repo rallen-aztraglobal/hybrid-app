@@ -29,6 +29,8 @@ class CheckLaneApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      // 前台推送弹窗要有 context，PushService 手上没有，靠这个 key 拿。
+      navigatorKey: PushService.navigatorKey,
       title: 'CheckLane',
       debugShowCheckedModeBanner: false,
       // 深色主题。这里必须是 dark 而不是「light 改个底色」——
