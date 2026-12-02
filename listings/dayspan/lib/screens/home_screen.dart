@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../logic/date_math.dart';
 import '../storage/prefs_store.dart';
+import '../ads/ad_slot.dart';
+import '../ads/ads.dart';
 import '../theme/app_colors.dart';
 
 /// A 面本体：日期计算器。
@@ -31,7 +33,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   // 工作日
   late DateTime _bizFrom = normalize(DateTime.now());
-  late DateTime _bizTo = normalize(DateTime.now()).add(const Duration(days: 30));
+  late DateTime _bizTo = normalize(
+    DateTime.now(),
+  ).add(const Duration(days: 30));
 
   @override
   void initState() {
@@ -64,6 +68,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // 底部广告位。没素材时 AdSlot 渲染成零高度，界面与接广告前完全一致。
+      bottomNavigationBar: const AdSlot(AdPlacement.bannerBottom),
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: Column(
@@ -103,38 +109,44 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Card(children: [
-          _DateRow(
-            label: 'From',
-            value: _from,
-            onTap: () => _pick(_from, (d) => setState(() => _from = d)),
-          ),
-          const SizedBox(height: 10),
-          _DateRow(
-            label: 'To',
-            value: _to,
-            onTap: () => _pick(_to, (d) => setState(() => _to = d)),
-          ),
-          const SizedBox(height: 6),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            activeThumbColor: AppColors.accent,
-            value: _inclusive,
-            onChanged: (v) {
-              setState(() => _inclusive = v);
-              PrefsStore.saveInclusive(v);
-            },
-            title: const Text('Count both end dates',
-                style: TextStyle(
-                    color: AppColors.primaryText, fontWeight: FontWeight.w600)),
-            // 这两种口径日常都在用，而且差一天最容易让人以为算错了，
-            // 所以把差别直说出来，而不是藏在某个「关于」页里。
-            subtitle: const Text(
-              'Off: nights between the dates. On: days you would tick on a calendar.',
-              style: TextStyle(color: AppColors.mutedText, fontSize: 12),
+        _Card(
+          children: [
+            _DateRow(
+              label: 'From',
+              value: _from,
+              onTap: () => _pick(_from, (d) => setState(() => _from = d)),
             ),
-          ),
-        ]),
+            const SizedBox(height: 10),
+            _DateRow(
+              label: 'To',
+              value: _to,
+              onTap: () => _pick(_to, (d) => setState(() => _to = d)),
+            ),
+            const SizedBox(height: 6),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              activeThumbColor: AppColors.accent,
+              value: _inclusive,
+              onChanged: (v) {
+                setState(() => _inclusive = v);
+                PrefsStore.saveInclusive(v);
+              },
+              title: const Text(
+                'Count both end dates',
+                style: TextStyle(
+                  color: AppColors.primaryText,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              // 这两种口径日常都在用，而且差一天最容易让人以为算错了，
+              // 所以把差别直说出来，而不是藏在某个「关于」页里。
+              subtitle: const Text(
+                'Off: nights between the dates. On: days you would tick on a calendar.',
+                style: TextStyle(color: AppColors.mutedText, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 14),
         _Result(
           big: '$days',
@@ -146,14 +158,16 @@ class _HomeScreenState extends State<HomeScreen> {
         //
         // 放在这里不是为了填满屏幕：问「相差多少天」的人，下一个问题通常就是
         // 「那是几周」或「去掉周末还剩几天」。先算好摆出来，省一次来回切页。
-        _StatStrip(items: <(String, String)>[
-          ('Weeks', (daysBetween(_from, _to) / 7).toStringAsFixed(1)),
-          ('Business', '${businessDaysBetween(_from, _to)}'),
-          (
-            'Weekend',
-            '${daysBetween(_from, _to) - businessDaysBetween(_from, _to)}'
-          ),
-        ]),
+        _StatStrip(
+          items: <(String, String)>[
+            ('Weeks', (daysBetween(_from, _to) / 7).toStringAsFixed(1)),
+            ('Business', '${businessDaysBetween(_from, _to)}'),
+            (
+              'Weekend',
+              '${daysBetween(_from, _to) - businessDaysBetween(_from, _to)}',
+            ),
+          ],
+        ),
       ],
     );
   }
@@ -166,40 +180,50 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Card(children: [
-          _DateRow(
-            label: 'Start',
-            value: _base,
-            onTap: () => _pick(_base, (d) => setState(() => _base = d)),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              const Text('Days',
-                  style: TextStyle(
-                      color: AppColors.mutedText, fontWeight: FontWeight.w600)),
-              const Spacer(),
-              _Stepper(
-                value: _offset,
-                onChanged: (v) => setState(() => _offset = v),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            activeThumbColor: AppColors.accent,
-            value: _businessOnly,
-            onChanged: (v) => setState(() => _businessOnly = v),
-            title: const Text('Business days only',
-                style: TextStyle(
-                    color: AppColors.primaryText, fontWeight: FontWeight.w600)),
-            subtitle: const Text(
-              'Skips Saturdays and Sundays. Public holidays are not included.',
-              style: TextStyle(color: AppColors.mutedText, fontSize: 12),
+        _Card(
+          children: [
+            _DateRow(
+              label: 'Start',
+              value: _base,
+              onTap: () => _pick(_base, (d) => setState(() => _base = d)),
             ),
-          ),
-        ]),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                const Text(
+                  'Days',
+                  style: TextStyle(
+                    color: AppColors.mutedText,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const Spacer(),
+                _Stepper(
+                  value: _offset,
+                  onChanged: (v) => setState(() => _offset = v),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              activeThumbColor: AppColors.accent,
+              value: _businessOnly,
+              onChanged: (v) => setState(() => _businessOnly = v),
+              title: const Text(
+                'Business days only',
+                style: TextStyle(
+                  color: AppColors.primaryText,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: const Text(
+                'Skips Saturdays and Sundays. Public holidays are not included.',
+                style: TextStyle(color: AppColors.mutedText, fontSize: 12),
+              ),
+            ),
+          ],
+        ),
         const SizedBox(height: 14),
         _Result(
           big: _formatDate(result),
@@ -219,25 +243,27 @@ class _HomeScreenState extends State<HomeScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Card(children: [
-          _DateRow(
-            label: 'From',
-            value: _bizFrom,
-            onTap: () => _pick(_bizFrom, (d) => setState(() => _bizFrom = d)),
-          ),
-          const SizedBox(height: 10),
-          _DateRow(
-            label: 'To',
-            value: _bizTo,
-            onTap: () => _pick(_bizTo, (d) => setState(() => _bizTo = d)),
-          ),
-          const SizedBox(height: 10),
-          const Text(
-            'Counts the start date, not the end date — "Monday to Saturday" is 5 business days. '
-            'Public holidays are not included.',
-            style: TextStyle(color: AppColors.mutedText, fontSize: 12),
-          ),
-        ]),
+        _Card(
+          children: [
+            _DateRow(
+              label: 'From',
+              value: _bizFrom,
+              onTap: () => _pick(_bizFrom, (d) => setState(() => _bizFrom = d)),
+            ),
+            const SizedBox(height: 10),
+            _DateRow(
+              label: 'To',
+              value: _bizTo,
+              onTap: () => _pick(_bizTo, (d) => setState(() => _bizTo = d)),
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Counts the start date, not the end date — "Monday to Saturday" is 5 business days. '
+              'Public holidays are not included.',
+              style: TextStyle(color: AppColors.mutedText, fontSize: 12),
+            ),
+          ],
+        ),
         const SizedBox(height: 14),
         _Result(
           big: '$biz',
@@ -253,34 +279,34 @@ String _formatDate(DateTime d) =>
     '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
 String _weekdayName(DateTime d) => const <String>[
-      'Monday',
-      'Tuesday',
-      'Wednesday',
-      'Thursday',
-      'Friday',
-      'Saturday',
-      'Sunday',
-    ][d.weekday - 1];
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+][d.weekday - 1];
 
 class _Header extends StatelessWidget {
   const _Header();
 
   @override
   Widget build(BuildContext context) => const Padding(
-        padding: EdgeInsets.fromLTRB(16, 14, 16, 10),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            'DaySpan',
-            style: TextStyle(
-              color: AppColors.primaryText,
-              fontSize: 24,
-              fontWeight: FontWeight.w700,
-              letterSpacing: -0.3,
-            ),
-          ),
+    padding: EdgeInsets.fromLTRB(16, 14, 16, 10),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: Text(
+        'DaySpan',
+        style: TextStyle(
+          color: AppColors.primaryText,
+          fontSize: 24,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
         ),
-      );
+      ),
+    ),
+  );
 }
 
 class _Segmented extends StatelessWidget {
@@ -341,17 +367,17 @@ class _Card extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
-      );
+    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(16),
+      border: Border.all(color: AppColors.border),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  );
 }
 
 class _DateRow extends StatelessWidget {
@@ -380,11 +406,14 @@ class _DateRow extends StatelessWidget {
           children: [
             SizedBox(
               width: 52,
-              child: Text(label,
-                  style: const TextStyle(
-                      color: AppColors.mutedText,
-                      fontSize: 12.5,
-                      fontWeight: FontWeight.w600)),
+              child: Text(
+                label,
+                style: const TextStyle(
+                  color: AppColors.mutedText,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
             ),
             Text(
               _formatDate(value),
@@ -407,8 +436,11 @@ class _DateRow extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            const Icon(Icons.calendar_today_outlined,
-                size: 16, color: AppColors.mutedText),
+            const Icon(
+              Icons.calendar_today_outlined,
+              size: 16,
+              color: AppColors.mutedText,
+            ),
           ],
         ),
       ),
@@ -429,24 +461,27 @@ class _Stepper extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     Widget btn(String text, int delta) => GestureDetector(
-          onTap: () => onChanged(value + delta),
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            width: 38,
-            height: 34,
-            alignment: Alignment.center,
-            margin: const EdgeInsets.symmetric(horizontal: 2),
-            decoration: BoxDecoration(
-              color: AppColors.field,
-              borderRadius: BorderRadius.circular(9),
-            ),
-            child: Text(text,
-                style: const TextStyle(
-                    color: AppColors.accent,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700)),
+      onTap: () => onChanged(value + delta),
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        width: 38,
+        height: 34,
+        alignment: Alignment.center,
+        margin: const EdgeInsets.symmetric(horizontal: 2),
+        decoration: BoxDecoration(
+          color: AppColors.field,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Text(
+          text,
+          style: const TextStyle(
+            color: AppColors.accent,
+            fontSize: 12.5,
+            fontWeight: FontWeight.w700,
           ),
-        );
+        ),
+      ),
+    );
 
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -505,16 +540,20 @@ class _Result extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 4),
-          Text(unit,
-              style: const TextStyle(
-                  color: AppColors.accent,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600)),
+          Text(
+            unit,
+            style: const TextStyle(
+              color: AppColors.accent,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           const SizedBox(height: 10),
-          Text(detail,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                  color: AppColors.mutedText, fontSize: 12.5)),
+          Text(
+            detail,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: AppColors.mutedText, fontSize: 12.5),
+          ),
         ],
       ),
     );
@@ -559,7 +598,9 @@ class _StatStrip extends StatelessWidget {
                   Text(
                     items[i].$1,
                     style: const TextStyle(
-                        color: AppColors.mutedText, fontSize: 11.5),
+                      color: AppColors.mutedText,
+                      fontSize: 11.5,
+                    ),
                   ),
                 ],
               ),

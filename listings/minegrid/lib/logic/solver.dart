@@ -19,8 +19,8 @@ import 'mine_field.dart';
 /// 绝不会把需要猜的布局放行。反过来做才会出事。
 class MineSolver {
   MineSolver._(this._field)
-      : _revealed = List<bool>.filled(_field.cellCount, false),
-        _flagged = List<bool>.filled(_field.cellCount, false);
+    : _revealed = List<bool>.filled(_field.cellCount, false),
+      _flagged = List<bool>.filled(_field.cellCount, false);
 
   final MineField _field;
   final List<bool> _revealed;

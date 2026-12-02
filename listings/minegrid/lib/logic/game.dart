@@ -1,4 +1,3 @@
-
 import 'difficulty.dart';
 import 'generator.dart';
 import 'mine_field.dart';
@@ -12,10 +11,10 @@ enum InputMode { dig, flag }
 /// 一局扫雷的状态机。纯数据，不依赖 Flutter，便于直接测。
 class MineGame {
   MineGame(this.difficulty)
-      : _field = null,
-        _status = GameStatus.ready,
-        _revealed = List<bool>.filled(difficulty.cellCount, false),
-        _flagged = List<bool>.filled(difficulty.cellCount, false);
+    : _field = null,
+      _status = GameStatus.ready,
+      _revealed = List<bool>.filled(difficulty.cellCount, false),
+      _flagged = List<bool>.filled(difficulty.cellCount, false);
 
   /// 直接拿一盘现成的雷区开局。**只给测试用。**
   ///
@@ -23,14 +22,14 @@ class MineGame {
   /// 否则「第一下必然安全」根本无从保证。这个构造器绕过了那一步，
   /// 换来的是测试可以断言具体某一格的行为，而不是对着随机盘面碰运气。
   MineGame.withField(this.difficulty, MineField field)
-      : assert(
-          field.cols == difficulty.cols && field.rows == difficulty.rows,
-          '雷区尺寸和难度档对不上',
-        ),
-        _field = field,
-        _status = GameStatus.playing,
-        _revealed = List<bool>.filled(difficulty.cellCount, false),
-        _flagged = List<bool>.filled(difficulty.cellCount, false);
+    : assert(
+        field.cols == difficulty.cols && field.rows == difficulty.rows,
+        '雷区尺寸和难度档对不上',
+      ),
+      _field = field,
+      _status = GameStatus.playing,
+      _revealed = List<bool>.filled(difficulty.cellCount, false),
+      _flagged = List<bool>.filled(difficulty.cellCount, false);
 
   final Difficulty difficulty;
 

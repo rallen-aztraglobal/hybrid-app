@@ -7,7 +7,11 @@ import 'solver.dart';
 /// 生成结果。[noGuess] 为 false 表示试满了预算也没抽到「不用猜」的布局，
 /// 只能拿最后一次的凑合 —— 调用方照玩，但那一盘不保证无需猜。
 class GeneratedField {
-  const GeneratedField(this.field, {required this.noGuess, required this.attempts});
+  const GeneratedField(
+    this.field, {
+    required this.noGuess,
+    required this.attempts,
+  });
 
   final MineField field;
   final bool noGuess;

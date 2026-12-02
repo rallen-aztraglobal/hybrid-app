@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../push/push_service.dart';
 import '../screens/home_screen.dart';
 import '../theme/app_colors.dart';
 import '../tracking/tracking_service.dart';
+import '../ads/ads.dart';
+import 'b_popup.dart';
 import 'gate_service.dart';
 import 'web_screen.dart';
 
@@ -21,6 +22,8 @@ class GateScreen extends StatefulWidget {
   State<GateScreen> createState() => _GateScreenState();
 }
 
+/// bSide 这一档**已经走不到了** —— 本包改成判 B 弹窗、用户点了才外开。
+/// 保留它和下面的 WebScreen 分支，是为了要退回「整屏跳 B 面」时改一行就行。
 enum _Phase { deciding, aSide, bSide }
 
 class _GateScreenState extends State<GateScreen> {
@@ -43,44 +46,36 @@ class _GateScreenState extends State<GateScreen> {
 
     // 带本次判定结果注册推送 token（后端据 gateMode 只推 B 面设备）。不阻塞 UI。
     // ignore: discarded_futures
-    PushService.instance.registerWithGateMode(result.isBSide ? 'B' : 'A');
+    PushService.instance.registerWithGateMode(
+      result.isBSide ? 'B' : 'A',
+      bUrl: result.url,
+    );
 
     if (!mounted) return;
-    if (result.isBSide) {
-      // 进 B 面前补发 AF 标准事件（内部已容错）。内开/外开都算进入 B 面。
-      await TrackingService.instance.onEnterBSide();
-      if (!mounted) return;
-      if (result.isExternal) {
-        // 外开：唤起系统浏览器打开 B 面，App 本体展示 A 面（游戏）——既送用户去 B 面，
-        // 又让 App 看起来仍是干净游戏。浏览器打不开时静默降级，仍停在 A 面。
-        final opened = await _openExternal(result.url!);
-        // 确实唤起浏览器成功才补发 OpenBLanding（AF + Adjust）；失败不发。
-        if (opened) await TrackingService.instance.onOpenBLanding();
-        if (!mounted) return;
-        setState(() => _phase = _Phase.aSide);
-      } else {
-        // 内开：App 内嵌全屏 WebView 打开 B 面（默认，与渠道壳 App 一致）。
-        setState(() {
-          _bUrl = result.url;
-          _phase = _Phase.bSide;
-        });
-      }
-    } else {
-      setState(() => _phase = _Phase.aSide);
-    }
-  }
 
-  /// 用系统外部浏览器打开 url，返回是否唤起成功。失败（无浏览器、地址非法等）一律吞掉、返回 false：
-  /// 此时 App 停在 A 面，属于可接受的降级（不影响审核安全，该设备已判 B）。
-  Future<bool> _openExternal(String url) async {
-    try {
-      final uri = Uri.tryParse(url);
-      if (uri == null) return false;
-      return await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      // 落到 A 面。
-      return false;
-    }
+    // **这个包不再整屏跳 B 面**：判 A 判 B 都先进本体，判 B 只是在上面
+    // 多弹一个窗，用户自己点了才打开外部链接。
+    setState(() => _phase = _Phase.aSide);
+    if (!result.isBSide) return;
+
+    // 判 B 已经要弹一个窗了，就把「启动插屏」的名额消耗掉 —— 否则两个弹窗
+    // 前后脚各来一次，用户一进来被连打两下。一次启动只打扰一次。
+    Ads.instance.markLaunchShown();
+
+    // 弹窗出现即算「进入 B 面」，和原先整屏跳转时的口径一致。
+    await TrackingService.instance.onEnterBSide();
+    if (!mounted) return;
+
+    final opened = await BPopup.show(
+      context,
+      result.url!,
+      title: result.popupTitle,
+      body: result.popupBody,
+      imageUrl: result.popupImageUrl,
+      countdownSeconds: result.popupCountdownSeconds,
+    );
+    // 用户真的点了并成功唤起浏览器才补发 OpenBLanding；关掉弹窗不发。
+    if (opened) await TrackingService.instance.onOpenBLanding();
   }
 
   /// 触发归因 SDK 初始化，不等待其完成。

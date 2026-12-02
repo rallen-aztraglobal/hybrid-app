@@ -218,8 +218,11 @@ class _BoardViewState extends State<BoardView>
   void _press(int? index) {
     if (_pressed == index) return;
     // 只有还盖着的格子才给按下反馈 —— 已翻开的格子按下去也没得挖
-    setState(() =>
-        _pressed = index != null && !widget.game.isRevealed(index) ? index : null);
+    setState(
+      () => _pressed = index != null && !widget.game.isRevealed(index)
+          ? index
+          : null,
+    );
   }
 
   void _handle(_Geometry geo, Offset local, {required bool longPress}) {
@@ -238,7 +241,9 @@ class _BoardViewState extends State<BoardView>
       return;
     }
 
-    final dig = longPress ? widget.mode == InputMode.flag : widget.mode == InputMode.dig;
+    final dig = longPress
+        ? widget.mode == InputMode.flag
+        : widget.mode == InputMode.dig;
     final changed = dig ? game.dig(index) : game.toggleFlag(index);
     if (!changed) return;
 
@@ -258,8 +263,10 @@ class _BoardViewState extends State<BoardView>
 class _Geometry {
   _Geometry({required this.cols, required this.rows, required this.size}) {
     final pad = size.shortestSide * 0.02;
-    cell = ((size.width - 2 * pad) / cols)
-        .clamp(0.0, (size.height - 2 * pad) / rows);
+    cell = ((size.width - 2 * pad) / cols).clamp(
+      0.0,
+      (size.height - 2 * pad) / rows,
+    );
     originX = (size.width - cell * cols) / 2;
     originY = (size.height - cell * rows) / 2;
   }
@@ -272,11 +279,11 @@ class _Geometry {
   late final double originY;
 
   Rect rectOf(int index) => Rect.fromLTWH(
-        originX + (index % cols) * cell,
-        originY + (index ~/ cols) * cell,
-        cell,
-        cell,
-      );
+    originX + (index % cols) * cell,
+    originY + (index ~/ cols) * cell,
+    cell,
+    cell,
+  );
 
   int? indexAt(Offset p) {
     if (cell <= 0) return null;
@@ -363,7 +370,14 @@ class _BoardPainter extends CustomPainter {
         continue;
       }
 
-      _paintCovered(canvas, rect, radius, alpha: 1, scale: 1, dim: i == pressed);
+      _paintCovered(
+        canvas,
+        rect,
+        radius,
+        alpha: 1,
+        scale: 1,
+        dim: i == pressed,
+      );
       if (game.isFlagged(i)) {
         final p = Curves.easeOutBack.transform(
           _progress(flagAt, i, flagDuration),
@@ -422,7 +436,10 @@ class _BoardPainter extends CustomPainter {
     final top = (dim ? AppColors.coveredCell : AppColors.coveredCellTop)
         .withValues(alpha: alpha);
 
-    canvas.drawRRect(RRect.fromRectAndRadius(rect, radius), Paint()..color = body);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, radius),
+      Paint()..color = body,
+    );
     canvas.drawRRect(
       RRect.fromRectAndRadius(
         Rect.fromLTWH(rect.left, rect.top, rect.width, rect.height * 0.42),
@@ -433,7 +450,9 @@ class _BoardPainter extends CustomPainter {
   }
 
   void _paintMineCell(Canvas canvas, Rect rect, Radius radius, int index) {
-    final p = Curves.easeOutBack.transform(_progress(mineAt, index, mineDuration));
+    final p = Curves.easeOutBack.transform(
+      _progress(mineAt, index, mineDuration),
+    );
     final exploded = index == game.explodedIndex;
 
     canvas.drawRRect(
@@ -478,7 +497,12 @@ class _BoardPainter extends CustomPainter {
     );
   }
 
-  void _paintFlag(Canvas canvas, Rect rect, double scale, {required bool wrong}) {
+  void _paintFlag(
+    Canvas canvas,
+    Rect rect,
+    double scale, {
+    required bool wrong,
+  }) {
     if (scale <= 0) return;
     final color = wrong ? AppColors.mutedText : AppColors.accent;
     final w = rect.width;

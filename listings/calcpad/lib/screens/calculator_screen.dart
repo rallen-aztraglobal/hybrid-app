@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../logic/calculator_logic.dart';
 import '../models/calculator_button_config.dart';
+import '../ads/ad_slot.dart';
+import '../ads/ads.dart';
 import '../theme/app_colors.dart';
 import '../widgets/calculator_button.dart';
 
@@ -101,6 +103,8 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // 底部广告位。没素材时 AdSlot 渲染成零高度，界面与接广告前完全一致。
+      bottomNavigationBar: const AdSlot(AdPlacement.bannerBottom),
       backgroundColor: AppColors.background,
       body: SafeArea(
         child: Padding(

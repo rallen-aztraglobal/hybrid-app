@@ -36,7 +36,10 @@ class ProgressStore {
   }
 
   /// 记一局胜利，返回 (累计胜场, 最快用时)。
-  static Future<(int, int?)> recordWin(Difficulty difficulty, int seconds) async {
+  static Future<(int, int?)> recordWin(
+    Difficulty difficulty,
+    int seconds,
+  ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final wins = (prefs.getInt(_winsKey(difficulty)) ?? 0) + 1;

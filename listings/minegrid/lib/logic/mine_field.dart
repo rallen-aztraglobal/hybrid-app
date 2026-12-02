@@ -4,11 +4,8 @@
 /// 求解器要反复取邻居、做集合运算，用 int 当键省掉大量装箱和哈希开销；
 /// 生成一盘要试上千次，这个差别是能感觉到的。
 class MineField {
-  MineField({
-    required this.cols,
-    required this.rows,
-    required Set<int> mines,
-  }) : mines = Set<int>.unmodifiable(mines) {
+  MineField({required this.cols, required this.rows, required Set<int> mines})
+    : mines = Set<int>.unmodifiable(mines) {
     _neighbours = List<List<int>>.generate(cellCount, (i) {
       final r = i ~/ cols;
       final c = i % cols;

@@ -2,7 +2,7 @@ name: minegrid
 description: "MineGrid — a no-guess minesweeper: every board is solvable by logic alone."
 publish_to: 'none'
 
-version: 1.0.0+1
+version: 1.0.0+2
 
 environment:
   sdk: ^3.12.2

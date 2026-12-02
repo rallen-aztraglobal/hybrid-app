@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import '../logic/difficulty.dart';
 import '../logic/game.dart';
 import '../storage/progress_store.dart';
+import '../ads/ad_interstitial.dart';
+import '../ads/ad_slot.dart';
+import '../ads/ads.dart';
 import '../theme/app_colors.dart';
 import '../widgets/board_view.dart';
 
@@ -53,6 +56,21 @@ class _GameScreenState extends State<GameScreen> {
       _wins = wins;
       _best = best;
     });
+    _scheduleLaunchAd();
+  }
+
+  /// 启动插屏：在棋盘画出来之后才弹，延迟由服务端给（客户端下限 2 秒）。
+  void _scheduleLaunchAd() {
+    if (!Ads.instance.canShowLaunch) return;
+    Future<void>.delayed(
+      Duration(seconds: Ads.instance.rules.launchDelaySeconds),
+      () {
+        if (!mounted) return;
+        Ads.instance.markLaunchShown();
+        // ignore: discarded_futures
+        AdInterstitial.show(context, AdPlacement.interstitialLaunch);
+      },
+    );
   }
 
   void _switchDifficulty(Difficulty difficulty) {
@@ -69,7 +87,14 @@ class _GameScreenState extends State<GameScreen> {
     _loadStats();
   }
 
-  void _newGame() {
+  Future<void> _newGame() async {
+    // 配了激励素材就要先看广告才开新局。**没配素材时照常开** ——
+    // 开不了新局游戏就玩不下去了，那属于 Play 说的「广告让用户付出代价」。
+    if (Ads.instance.hasRewardCreative) {
+      // 强制插屏：一张图 + 右上角倒计时打叉，没有按钮、没得选。看完才开新局。
+      await AdInterstitial.show(context, AdPlacement.rewardedChips);
+      if (!mounted) return;
+    }
     HapticFeedback.selectionClick();
     _stopTimer();
     setState(() {
@@ -118,12 +143,32 @@ class _GameScreenState extends State<GameScreen> {
     } else if (_game.status == GameStatus.lost) {
       _stopTimer();
       await HapticFeedback.heavyImpact();
+    } else {
+      return;
     }
+
+    // 走到这里 = 这一局分出胜负了。
+    Ads.instance.onHandSettled();
+    await _afterGameAds();
+  }
+
+  /// 一局结束后的插屏时机。只在局间弹，不会打断正在进行的一局。
+  Future<void> _afterGameAds() async {
+    if (!mounted || !Ads.instance.canShowPeriodic) return;
+    Ads.instance.markPeriodicShown();
+    // 先让玩家看清这局是赢是输（通关动画、踩雷动画），再盖上去。
+    await Future<void>.delayed(
+      Duration(seconds: Ads.instance.rules.postResultDelaySeconds),
+    );
+    if (!mounted) return;
+    await AdInterstitial.show(context, AdPlacement.interstitialPeriodic);
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // 底部广告位。没素材时 AdSlot 渲染成零高度，界面与接广告前完全一致。
+      bottomNavigationBar: const AdSlot(AdPlacement.bannerBottom),
       backgroundColor: AppColors.background,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         // 深色底必须配浅色状态栏图标，否则系统图标会黑底黑字看不见。
@@ -215,7 +260,10 @@ class _GameScreenState extends State<GameScreen> {
               ? const SizedBox.shrink()
               : Container(
                   key: ValueKey<String>('best-$_best-$_newRecord'),
-                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 7,
+                  ),
                   decoration: BoxDecoration(
                     color: _newRecord
                         ? AppColors.success.withValues(alpha: 0.18)
@@ -225,7 +273,9 @@ class _GameScreenState extends State<GameScreen> {
                   child: Text(
                     'Best ${_format(_best!)}',
                     style: TextStyle(
-                      color: _newRecord ? AppColors.success : AppColors.primaryText,
+                      color: _newRecord
+                          ? AppColors.success
+                          : AppColors.primaryText,
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
                       fontFeatures: const <FontFeature>[
@@ -268,9 +318,7 @@ class _GameScreenState extends State<GameScreen> {
             child: !finished
                 ? const SizedBox.shrink()
                 : Text(
-                    won
-                        ? (_newRecord ? 'New record' : 'Cleared')
-                        : 'Boom',
+                    won ? (_newRecord ? 'New record' : 'Cleared') : 'Boom',
                     key: ValueKey<String>('$won$_newRecord'),
                     style: TextStyle(
                       color: won ? AppColors.success : AppColors.explosion,
