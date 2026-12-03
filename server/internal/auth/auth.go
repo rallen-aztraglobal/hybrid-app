@@ -29,8 +29,9 @@ const (
 	TokenAccess  = "access"
 	TokenRefresh = "refresh"
 	TokenRunner  = "runner"
-	// TokenScoped 是一次性/短时效用途令牌（如设备 CSV 导出下载链接）：只携带 Scope 声明的单一
-	// 用途，不是 access token，不能用于任何 RequirePerm 保护的接口（Middleware 只放行 TokenAccess）。
+	// TokenScoped 是一次性/短时效用途令牌（如设备导出下载链接）：携带签发者身份 + Scope 声明的
+	// 单一用途，不是 access token——JWT 组的 Middleware 只放行 TokenAccess，scoped token 只能
+	// 经 ScopedQueryTokenMiddleware 进入它自己 Scope 对应的那几条下载路由（其后仍挂 RequirePerm）。
 	TokenScoped = "scoped"
 )
 
@@ -110,16 +111,25 @@ func (m *Manager) sign(u *model.AdminUser, typ string, ttl time.Duration) (strin
 	return s, nil
 }
 
-// IssueScopedToken 签发一个短时效、单一用途的令牌（不挂用户身份，不是 access token）。
-// 例如设备 CSV 导出下载链接：前端先用 access token 换一个 5 分钟有效的 scoped token 拼进
+// IssueScopedToken 为 userID 签发一个短时效、单一用途的令牌（不是 access token）。
+// 例如设备导出下载链接：前端先用 access token 换一个 5 分钟有效的 scoped token 拼进
 // 下载 URL，避免 access token（长效、权限更广）出现在可能被日志/浏览器历史记录的 URL 里。
-func (m *Manager) IssueScopedToken(scope string, ttl time.Duration) (string, error) {
+//
+// 令牌必须挂签发者身份：下载端点据此重新校验权限点与数据范围、记审计日志
+// （2026-12-03 事故：不挂身份的令牌只能证明"某人换过令牌"，无法按账号收窄、也无从追溯）。
+func (m *Manager) IssueScopedToken(scope string, ttl time.Duration, userID uint64, username string) (string, error) {
+	if userID == 0 {
+		return "", errors.New("签发 scoped token 必须指定用户")
+	}
 	now := time.Now()
 	claims := Claims{
-		Type:  TokenScoped,
-		Scope: scope,
+		UserID:   userID,
+		Username: username,
+		Type:     TokenScoped,
+		Scope:    scope,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    m.issuer,
+			Subject:   username,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 		},
@@ -145,7 +155,34 @@ func (m *Manager) VerifyScopedToken(tokenStr, wantScope string) (*Claims, error)
 	if claims.Scope != wantScope {
 		return nil, fmt.Errorf("token scope 不匹配：期望 %s", wantScope)
 	}
+	if claims.UserID == 0 {
+		return nil, errors.New("scoped token 未挂用户身份")
+	}
 	return claims, nil
+}
+
+// ScopedQueryTokenMiddleware 用 URL 参数 ?token= 里的 scoped token 鉴权（供浏览器原生
+// <a href> 下载这类带不了 Authorization 头的端点），校验通过后把令牌 Claims（含签发者
+// UserID）放进 context：后面必须再挂 RBAC.RequirePerm 重新确认账号仍存在且仍有权限，
+// handler 里用 FromContext/callerScope 按该账号的数据范围过滤。
+//
+// 校验失败一律返回 echo.HTTPError 中断链路——不要在这里直接写响应再返回 nil：那样调用方
+// 会当作成功继续执行（2026-12-03 事故即此：401 写出后导出数据照样跟在后面流出）。
+func (m *Manager) ScopedQueryTokenMiddleware(scope string) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			raw := c.QueryParam("token")
+			if raw == "" {
+				return echo.NewHTTPError(http.StatusUnauthorized, "缺少 token")
+			}
+			claims, err := m.VerifyScopedToken(raw, scope)
+			if err != nil {
+				return echo.NewHTTPError(http.StatusUnauthorized, "token 校验失败")
+			}
+			c.Set(ctxClaims, claims)
+			return next(c)
+		}
+	}
 }
 
 // Parse 解析并校验 token。

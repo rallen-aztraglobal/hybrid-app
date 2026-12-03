@@ -39,6 +39,13 @@ var deviceXLSXColumns = []deviceXLSXColumn{
 // 超出后自动开新 sheet（设备明细2、设备明细3…），百万级导出不会炸文件。
 const xlsxSheetMaxRows = 1_000_000
 
+// deviceXLSXMaxRows 是单次 XLSX 导出的数据行上限，超出直接拒绝、引导缩小筛选或改用 CSV。
+// excelize 的 File.Write 会先把整个 xlsx 压缩包组装进内存（WriteToBuffer）再写出，且组装完
+// 之前一个字节都发不出去：全表 840 万行一次就要 GB 级内存、耗时远超网关 100~120s 超时，
+// 用户重试/并发几次即 OOM（2026-12-03 11:35 go-api 被内核 OOM kill）。百万行（单 sheet）
+// 内存与耗时都可控；更大的量走流式 CSV。
+var deviceXLSXMaxRows = xlsxSheetMaxRows // var 仅为测试可调小，运行时不改
+
 // deviceXLSXWriter 封装「多 sheet 自动分页」的流式写入：每个 sheet 先写列宽/冻结/表头，
 // 数据行写满 xlsxSheetMaxRows 后 Flush 当前 StreamWriter 并开下一个 sheet。
 type deviceXLSXWriter struct {
@@ -160,8 +167,9 @@ func (w *deviceXLSXWriter) writeRow(row deviceCSVRow) error {
 }
 
 // finish 收尾：flush 最后一个 sheet 并把整个工作簿写到 w（HTTP 响应体）。
-// XLSX 是 zip 容器，无法像 CSV 那样边生成边发——excelize 内部用临时文件缓冲行数据，
-// 内存占用可控，组装完成后一次性写出。
+// XLSX 是 zip 容器，无法像 CSV 那样边生成边发——excelize 用临时文件缓冲行数据，但最终写出时
+// 会把整个压缩包组装进内存再一次性发出（见 deviceXLSXMaxRows）。临时文件由调用方 defer
+// f.Close() 统一清理，这里不负责。
 func (w *deviceXLSXWriter) finish(out io.Writer) error {
 	if err := w.sw.Flush(); err != nil {
 		return fmt.Errorf("flush sheet 失败: %w", err)
@@ -169,7 +177,7 @@ func (w *deviceXLSXWriter) finish(out io.Writer) error {
 	if err := w.f.Write(out); err != nil {
 		return fmt.Errorf("写出 XLSX 失败: %w", err)
 	}
-	return w.f.Close()
+	return nil
 }
 
 // streamDeviceXLSX 与 streamDeviceCSV 对应的 XLSX 内核，复用同一 deviceCSVSource 游标。
@@ -180,7 +188,16 @@ func streamDeviceXLSX(out io.Writer, src deviceCSVSource) error {
 	if err != nil {
 		return err
 	}
+	// 成功、出错、客户端断开（ctx 取消 → 游标中断）都必须 Close：excelize 行数据超过 16MB 就落
+	// 临时文件，只有 Close 才删除。之前只在成功路径 Close，超时/断开的导出把临时文件全部留在
+	// 容器 /tmp（2026-12-03 一个多小时累积 74 个、51G，写满磁盘）。
+	defer w.f.Close()
+
+	n := 0
 	for src.Next() {
+		if n >= deviceXLSXMaxRows {
+			return errBadRequest(fmt.Sprintf("XLSX 最多导出 %d 行，请缩小筛选范围或改用 CSV 导出", deviceXLSXMaxRows))
+		}
 		row, err := src.Scan()
 		if err != nil {
 			return err
@@ -188,6 +205,7 @@ func streamDeviceXLSX(out io.Writer, src deviceCSVSource) error {
 		if err := w.writeRow(row); err != nil {
 			return fmt.Errorf("写入 XLSX 行失败: %w", err)
 		}
+		n++
 	}
 	if err := src.Err(); err != nil {
 		return fmt.Errorf("读取设备导出游标失败: %w", err)

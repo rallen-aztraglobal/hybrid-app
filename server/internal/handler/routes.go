@@ -9,6 +9,7 @@ import (
 
 	_ "github.com/hybrid-app/server/internal/docs" // 注册 swag 生成的 OpenAPI spec
 	"github.com/hybrid-app/server/internal/perm"
+	"github.com/hybrid-app/server/internal/service"
 )
 
 // Register 挂载全部路由到 Echo 实例。
@@ -39,10 +40,12 @@ func (h *Handler) Register(e *echo.Echo) {
 	e.POST("/api/app/popups/events", h.AppPopupEvents)
 	// APK 设备信息上报（公开，校验 appId 对应渠道存在）。
 	e.POST("/api/app/device/register", h.RegisterDevice)
-	// 设备 CSV 导出下载（公开路由，但用 export-token 换来的 scoped token 鉴权，不接受 access
-	// token；不进 JWT 组是因为下载链接要能直接被浏览器/新标签页打开，不便带 Authorization 头）。
-	e.GET("/api/devices/export.csv", h.ExportDevicesCSV)
-	e.GET("/api/devices/export.xlsx", h.ExportDevicesXLSX)
+	// 设备导出下载：不进 JWT 组（下载链接要能被浏览器原生 <a href> 打开，带不了 Authorization 头），
+	// 改用 export-token 换来的 scoped token（?token=，挂签发者身份）鉴权，之后照常过 RequirePerm
+	// 重新确认账号仍存在且仍有 device:export，handler 内再按该账号的数据范围过滤。
+	exportTok := h.authMgr.ScopedQueryTokenMiddleware(service.DeviceExportScope)
+	e.GET("/api/devices/export.csv", h.ExportDevicesCSV, exportTok, h.rbac.RequirePerm(perm.DeviceExport))
+	e.GET("/api/devices/export.xlsx", h.ExportDevicesXLSX, exportTok, h.rbac.RequirePerm(perm.DeviceExport))
 	// google-services.json 按品牌下发（公开，非机密；CLI/构建机消费，ADR-0012 §3/§5）。
 	e.GET("/api/app/google-services", h.GetGoogleServices)
 	// 上架包 AB 面判定（公开，客户端 App 启动调用，服务端按请求真实 IP 判国家，不缓存）。
