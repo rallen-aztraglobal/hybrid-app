@@ -421,3 +421,18 @@ SharedPreferences `adjust_bp_raw` / `customer_id`。`init` 读盘 → 缓存非�
 - debug 包（WebView 调试自动开启）用 chrome://inspect 执行 `navigator.userAgent`：末尾为 ` <applicationId>/<versionName>`，前面系统 UA（含 `wv`）不变。
 - `adb shell am start -a android.intent.action.VIEW -d "https://<deepLinkHost>/xxx"`：App 打开默认首页且见 `ad_deeplink_opened`。
 - **回归**：同一渠道关掉开关重打包，`adb logcat -s HybridAdjust HybridAdjustBpRaw` 无 bpRaw 日志，6 个旧事件照常。
+
+## 12. 传音商店包（`_tr`）：默认 tracker 与 AF 预装名（ADR-0022）
+
+只有应用商店选「传音（tr）」的渠道才处理，其它商店的包不会带任何传音标记。
+
+| 标记 | 怎么配 | 怎么进包 |
+| --- | --- | --- |
+| Adjust 默认 tracker | Console 渠道表单「传音归因」区块，填本渠道 Adjust app 里、网络 *Transsion Holdings* 下建的 tracker token（可粘贴整条链接）；需同时绑定 App Token | manifest `adjustDefaultTracker` → `adjust-tokens.json` 的 `defaultTracker` → `BuildConfig.ADJUST_DEFAULT_TRACKER` → `initSdk` 前 `setDefaultTracker` |
+| AppsFlyer 预装名 `shalltry_int` | 不用配，商店为传音即自动带上 | manifest `afPreinstallName` → `app/appsflyer-preinstall.json` → build.gradle 给该变体合并 `<meta-data AF_PRE_INSTALL_NAME>` |
+
+验收：
+
+- `apkanalyzer manifest print <传音包>.apk | grep -A1 AF_PRE_INSTALL_NAME` 显示 `shalltry_int`；非传音包无输出。
+- 测试包（Adjust sandbox，VERBOSE）`adb logcat -s HybridAdjust Adjust`：见「已设置 Adjust default tracker」，首个 session 包带 `default_tracker`。
+- ⚠️ 测试事件包首次安装会把注册、首存等事件一次全发出去；AF 没有 sandbox，会在 AF 里给传音记假事件。运行时验收放在 AF 开启向传音回传之前做。

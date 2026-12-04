@@ -48,6 +48,13 @@ def oneLinkCfg = file("appsflyer-onelink.json").exists()
         ? new groovy.json.JsonSlurper().parse(file("appsflyer-onelink.json"))
         : [:]
 
+// appsflyer-preinstall.json（CLI 从 Console 渲染，已 gitignore，可能不存在 = 没有传音商店渠道，ADR-0022）。
+// 格式：{ "<applicationId>": { "preinstallName": "shalltry_int" } }。服务端只对应用商店为「传音」的渠道下发，
+// 供下面的 onVariants 旁路块给对应变体合并 meta-data AF_PRE_INSTALL_NAME。
+def afPreinstallCfg = file("appsflyer-preinstall.json").exists()
+        ? new groovy.json.JsonSlurper().parse(file("appsflyer-preinstall.json"))
+        : [:]
+
 // ============================================================================
 // Adjust 按 flavor 自动开关（对齐上面 FCM 的 feature gate，见 docs/admin/08-adjust.md §4.2 / ADR-0013）：
 //   adjust-tokens.json 里该 applicationId 有非空 appToken → 注入 BuildConfig，运行时真集成、发事件；
@@ -67,6 +74,8 @@ android.applicationVariants.all { variant ->
         def bpRawEvents = isBpRawEvents(entry)
         variant.buildConfigField "boolean", "ADJUST_BP_RAW_EVENTS", "${bpRawEvents}"
         variant.buildConfigField "String", "ADJUST_DEEP_LINK_HOST", "\"${entry.deepLinkHost ?: ''}\""
+        // 传音商店渠道的 Adjust 默认跟踪链接（ADR-0022）：服务端只对传音渠道下发，其余渠道为空。
+        variant.buildConfigField "String", "ADJUST_DEFAULT_TRACKER", "\"${(entry.defaultTracker ?: '').toString().trim()}\""
     }
 }
 
@@ -122,6 +131,22 @@ androidComponents {
                 t.outputFile.set(layout.buildDirectory.file("generated/oneLink/${variant.name}/AndroidManifest.xml"))
             }
             variant.sources.manifests?.addGeneratedManifestFile(oneLinkTask) { it.outputFile }
+        }
+
+        // --- AppsFlyer 预装名称（传音商店，ADR-0022）---
+        // 只对 appsflyer-preinstall.json 里有该 applicationId 的变体生成一份只含
+        // <meta-data AF_PRE_INSTALL_NAME> 的 overlay manifest（传音《AF 渠道包接入》方式 1.1）；
+        // 其余变体不注册任务，manifest 与现在完全一致——传音标记绝不会混进其它商店的包。
+        def preinstallName = (afPreinstallCfg[appId]?.preinstallName ?: "").toString().trim()
+        if (!preinstallName.isEmpty()) {
+            def preinstallTask = tasks.register(
+                    "generate${variant.name.capitalize()}AfPreinstallManifest",
+                    GenerateAfPreinstallManifestTask
+            ) { t ->
+                t.preinstallName.set(preinstallName)
+                t.outputFile.set(layout.buildDirectory.file("generated/afPreinstall/${variant.name}/AndroidManifest.xml"))
+            }
+            variant.sources.manifests?.addGeneratedManifestFile(preinstallTask) { it.outputFile }
         }
     }
 }
@@ -224,6 +249,8 @@ android {
         // 编译安全；上面的 adjust-tokens.json 旁路块会在变体级覆盖（变体级优先于默认级）。
         buildConfigField "boolean", "ADJUST_BP_RAW_EVENTS", "false"
         buildConfigField "String", "ADJUST_DEEP_LINK_HOST", "\"\""
+        // 传音默认 tracker 兜底（非传音 / 未绑定 Adjust 的渠道保持空 = 不 setDefaultTracker，ADR-0022）。
+        buildConfigField "String", "ADJUST_DEFAULT_TRACKER", "\"\""
     }
 
     flavorDimensions "channel"
@@ -411,6 +438,32 @@ abstract class GenerateAppLinkManifestTask extends DefaultTask {
                 <data android:scheme="https" android:host="${host.get()}" />
             </intent-filter>
         </activity>
+    </application>
+</manifest>
+"""
+    }
+}
+
+// ============================================================================
+// AppsFlyer 预装名称 manifest 生成任务（传音商店，ADR-0022，配合上面 onVariants 旁路块使用）：
+// 只对 appsflyer-preinstall.json 里有该包的变体注册，写一份只含 meta-data AF_PRE_INSTALL_NAME 的
+// overlay manifest，由 AGP 合并进最终清单。@Input/@OutputFile 保证增量构建正确。
+// ============================================================================
+abstract class GenerateAfPreinstallManifestTask extends DefaultTask {
+    @Input
+    abstract Property<String> getPreinstallName()
+
+    @OutputFile
+    abstract RegularFileProperty getOutputFile()
+
+    @TaskAction
+    void generate() {
+        outputFile.get().asFile.text = """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data
+            android:name="AF_PRE_INSTALL_NAME"
+            android:value="${preinstallName.get()}" />
     </application>
 </manifest>
 """

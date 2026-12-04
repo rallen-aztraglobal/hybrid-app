@@ -1485,7 +1485,7 @@ const docTemplate = `{
                 "tags": [
                     "device"
                 ],
-                "summary": "设备 CSV 导出（按筛选条件流式下载；用 export-token 换来的一次性令牌鉴权，不接受 access token）",
+                "summary": "设备 CSV 导出（按筛选条件流式下载；用 export-token 换来的令牌鉴权，不接受 access token）",
                 "parameters": [
                     {
                         "type": "string",
@@ -1555,7 +1555,7 @@ const docTemplate = `{
                 "tags": [
                     "device"
                 ],
-                "summary": "设备 XLSX 导出（美化表头/列宽/冻结首行；按筛选条件下载，鉴权同 export.csv）",
+                "summary": "设备 XLSX 导出（美化表头/列宽/冻结首行；按筛选条件下载，最多 100 万行；鉴权同 export.csv）",
                 "parameters": [
                     {
                         "type": "string",
@@ -3773,6 +3773,10 @@ const docTemplate = `{
                     "description": "AdjustBpRawEvents：BP 原始事件开关，未传 = false（不启用）。只有所属品牌 code == \"bp\" 时\n才允许传 true，否则 400（见 validateAdjustBpRawEvents）。",
                     "type": "boolean"
                 },
+                "adjustDefaultTracker": {
+                    "description": "AdjustDefaultTracker：Adjust 默认跟踪链接 token，选填。仅传音商店（store.code=tr）的渠道可填，\n其它商店传非空 → 400（ADR-0022）。规范化见 normalizeAdjustDefaultTracker。",
+                    "type": "string"
+                },
                 "adjustEvents": {
                     "type": "object",
                     "additionalProperties": {
@@ -3862,6 +3866,10 @@ const docTemplate = `{
                     "description": "AdjustBpRawEvents：BP 原始事件开关，原样带出渠道值（编译期 feature gate，沿本条 manifest\n链路下发给 CLI → adjust-tokens.json → BuildConfig，与 AdjustAppToken 同一条链路）。",
                     "type": "boolean"
                 },
+                "adjustDefaultTracker": {
+                    "description": "AdjustDefaultTracker：传音渠道的 Adjust 默认跟踪链接 token，CLI 写进 adjust-tokens.json 的\ndefaultTracker（随 appToken 一起，未绑定 Adjust 的渠道自然不生效）。仅传音商店渠道下发。",
+                    "type": "string"
+                },
                 "adjustEvents": {
                     "type": "object",
                     "additionalProperties": {
@@ -3870,6 +3878,10 @@ const docTemplate = `{
                 },
                 "afOneLinkHost": {
                     "description": "AfOneLinkHost：AppsFlyer OneLink 子域名（已规范化），原样带出；空 = 该包不注册 App Links，\nomitempty 不下发。",
+                    "type": "string"
+                },
+                "afPreinstallName": {
+                    "description": "AfPreinstallName：AppsFlyer 预装名称（传音固定 shalltry_int），CLI 渲染 app/appsflyer-preinstall.json，\nbuild.gradle 据此给该变体合并 meta-data AF_PRE_INSTALL_NAME。与 Adjust 是否绑定无关。仅传音商店渠道下发。",
                     "type": "string"
                 },
                 "appName": {
@@ -4299,6 +4311,10 @@ const docTemplate = `{
                 "adjustBpRawEvents": {
                     "description": "AdjustBpRawEvents：未传 = 不改动；传了必须满足「只有 bp 品牌渠道能置 true」（校验时用渠道\n当前所属品牌，flavor 变更不影响所属品牌）。",
                     "type": "boolean"
+                },
+                "adjustDefaultTracker": {
+                    "description": "AdjustDefaultTracker：未传 = 不改动；传 \"\" = 清空；非空仅传音商店渠道可填（ADR-0022）。",
+                    "type": "string"
                 },
                 "adjustEvents": {
                     "type": "object",

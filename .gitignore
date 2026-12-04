@@ -27,6 +27,8 @@
 /app/hms-channels.json
 # app/appsflyer-onelink.json 同为 CLI pull/build 的渲染产物（各渠道的 AF OneLink 子域名，ADR-0021）。
 /app/appsflyer-onelink.json
+# app/appsflyer-preinstall.json 同为 CLI pull/build 的渲染产物（传音商店渠道的 AF 预装名称，ADR-0022）。
+/app/appsflyer-preinstall.json
 
 # 编辑器 / 工具临时产物
 /.vscode/

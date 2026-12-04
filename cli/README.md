@@ -45,6 +45,7 @@ channels/<brand>.csv                                      ← 保留注释头，
 app/src/channels/<brand>/<flavor>/res/...                 ← 解压 res.zip（5 档 mipmap + splash）
 app/src/channels/<brand>/<flavor>/assets/bootstrap.json   ← { appId, configUrl, palcode, defaultDomains }
 app/appsflyer-onelink.json                                 ← { "<applicationId>": { oneLinkHost } }，仅含配置了 OneLink 的渠道；全无则不生成并清理残留
+app/appsflyer-preinstall.json                              ← { "<applicationId>": { preinstallName } }，仅含传音商店渠道（ADR-0022）；全无则不生成并清理残留
 ```
 
 - **域名**遵循 ADR-0006：小渠道默认继承品牌默认域名，`useBrandDomains=false` 时用自身覆盖。

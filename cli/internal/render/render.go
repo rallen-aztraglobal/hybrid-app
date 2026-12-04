@@ -53,6 +53,9 @@ type Result struct {
 	OneLinkCount     int // 配置 AppsFlyer OneLink 并写入 appsflyer-onelink.json 的渠道数
 	HMSEnabledCount  int // 集成华为 HMS/OAID（hms-channels.json 中值为 true）的渠道数
 	Conflicts        []csvio.Conflict
+
+	// AFPreinstallCount 写入 appsflyer-preinstall.json 的渠道数（传音商店渠道，ADR-0022）。
+	AFPreinstallCount int
 }
 
 // Pull 渲染单个品牌的 manifest 到本地文件。
@@ -170,6 +173,14 @@ func RenderManifest(ctx context.Context, r *repo.Repo, src api.ManifestSource, m
 		return res, err
 	}
 	res.OneLinkCount = oneLinkCount
+
+	// 4c) 渲染 app/appsflyer-preinstall.json：只收录带 afPreinstallName 的渠道（服务端只对传音商店
+	//     渠道下发），键=applicationId，供 app/build.gradle 合并 meta-data AF_PRE_INSTALL_NAME（ADR-0022）。
+	preinstallCount, err := renderAFPreinstall(r, m.Brand, m.Channels, opt)
+	if err != nil {
+		return res, err
+	}
+	res.AFPreinstallCount = preinstallCount
 
 	// 5) 渲染 app/hms-channels.json：本品牌全部渠道的「是否集成华为 HMS/OAID」权威表，
 	//    键=applicationId（ADR-0009 派生值）。缺失时 Gradle 回落旧默认规则，见 hms.go。

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { DomainEntry } from './types';
-import { normalizeAfOneLinkHost, validateAfOneLinkHost, validateLandingDomains } from './validation';
+import {
+  normalizeAdjustDefaultTracker,
+  normalizeAfOneLinkHost,
+  validateAdjustDefaultTracker,
+  validateAfOneLinkHost,
+  validateLandingDomains,
+} from './validation';
 
 const domains = (...urls: string[]): DomainEntry[] => urls.map((url, position) => ({ position, url, enabled: true }));
 
@@ -68,5 +74,33 @@ describe('AF OneLink 子域名', () => {
     }
     expect(validateAfOneLinkHost('a'.repeat(64) + '.onelink.me')).toBe(msg);
     expect(validateAfOneLinkHost('a'.repeat(63) + '.onelink.me')).toBeNull();
+  });
+});
+
+describe('传音 Adjust 默认 tracker（与服务端 normalizeAdjustDefaultTracker 一致）', () => {
+  it('trim 并从粘贴的 Adjust 链接中提取 token', () => {
+    expect(normalizeAdjustDefaultTracker('  abc123 ')).toBe('abc123');
+    expect(normalizeAdjustDefaultTracker('https://app.adjust.com/abc123?campaign=x')).toBe('abc123');
+    expect(normalizeAdjustDefaultTracker('https://app.adjust.com/abc123/')).toBe('abc123');
+    expect(normalizeAdjustDefaultTracker('https://view.adjust.com/impression/abc1234')).toBe('abc1234');
+    expect(normalizeAdjustDefaultTracker('https://bingoplus.go.link/home?adj_t=xyz789&adj_campaign=a')).toBe('xyz789');
+    expect(normalizeAdjustDefaultTracker('https://xyz.adj.st/welcome?adjust_t=abc1234')).toBe('abc1234');
+  });
+
+  it('链接里找不到 tracker 时原样返回，不把路径单词当 tracker', () => {
+    expect(normalizeAdjustDefaultTracker('https://bingoplus.go.link/welcome')).toBe('https://bingoplus.go.link/welcome');
+    expect(normalizeAdjustDefaultTracker('https://app.adjust.com/')).toBe('https://app.adjust.com/');
+  });
+
+  it('空合法；找不到 tracker 的链接、非 6~12 位字母数字都报错', () => {
+    expect(validateAdjustDefaultTracker('')).toBeNull();
+    expect(validateAdjustDefaultTracker('1a2b3c4')).toBeNull();
+    expect(validateAdjustDefaultTracker('https://app.adjust.com/abc123')).toBeNull();
+    expect(validateAdjustDefaultTracker('abc')).not.toBeNull();
+    expect(validateAdjustDefaultTracker('abc-123')).not.toBeNull();
+    expect(validateAdjustDefaultTracker('abcdefghijklm')).not.toBeNull();
+    expect(validateAdjustDefaultTracker('https://app.adjust.com/')).not.toBeNull();
+    expect(validateAdjustDefaultTracker('https://x.go.link?adj_campaign=a')).not.toBeNull();
+    expect(validateAdjustDefaultTracker('https://bingoplus.go.link/welcome')).not.toBeNull();
   });
 });

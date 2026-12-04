@@ -16,7 +16,15 @@ import { useUiStore } from '@/store/uiStore';
 import { useAuthStore } from '@/store/authStore';
 import { PERM } from '@/lib/permissions';
 import { friendlyNotFoundMessage } from '@/lib/api';
-import { validateChannel, composeFlavor, normalizeAfOneLinkHost, type FieldError } from '@/lib/validation';
+import {
+  validateChannel,
+  composeFlavor,
+  normalizeAdjustDefaultTracker,
+  normalizeAfOneLinkHost,
+  TRANSSION_AF_PREINSTALL_NAME,
+  TRANSSION_STORE_CODE,
+  type FieldError,
+} from '@/lib/validation';
 import { loadImageFile, urlToDataUrl } from '@/lib/icon';
 import { previewLandingUrl } from '@/lib/landingUrl';
 import { shortFingerprint } from '@/lib/text';
@@ -100,6 +108,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
   const [hmsTouched, setHmsTouched] = useState(false);
   // 选中的商店 code（''  = 无/默认）。提交时据此在 stores 中查回 storeId。
   const [storeCode, setStoreCode] = useState('');
+  // 应用商店为「传音」时才有传音归因区块（ADR-0022）：其它商店的包绝不能带传音标记。
+  const isTranssion = storeCode === TRANSSION_STORE_CODE;
   const [icon, setIcon] = useState<IconState>(emptyIconState());
   const [splash, setSplash] = useState<string | null>(null);
   const [touched, setTouched] = useState(false);
@@ -144,6 +154,7 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
         afOneLinkHost: editChannel.afOneLinkHost ?? '',
         // 存的是规范化值（无前导 ?），回显补上 ?，与输入习惯一致。
         extraQuery: editChannel.extraQuery ? `?${editChannel.extraQuery}` : '',
+        adjustDefaultTracker: editChannel.adjustDefaultTracker ?? '',
       });
       setIcon(emptyIconState(editChannel.iconMasterUrl ?? null));
       setSplash(editChannel.splashUrl ?? null);
@@ -173,8 +184,12 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
   // form.flavorName 此时已是合成值，供唯一性/包名校验。
   const errors: Err[] = useMemo(() => {
     if (!open) return [];
-    return validateChannel(form, channels ?? [], editing ?? undefined, baseFlavor);
-  }, [open, form, channels, editing, baseFlavor]);
+    // 传音默认 tracker 只在传音商店渠道显示、也只对它提交；非传音渠道不校验这个看不见的字段，
+    // 否则库里的脏值会让渠道保存不了、错误还指向一个不在页面上的输入框。
+    return validateChannel(form, channels ?? [], editing ?? undefined, baseFlavor).filter(
+      (e) => isTranssion || e.field !== 'adjustDefaultTracker',
+    );
+  }, [open, form, channels, editing, baseFlavor, isTranssion]);
 
   const errOf = (field: Err['field']): string | undefined =>
     touched ? errors.find((e) => e.field === field)?.message : undefined;
@@ -218,6 +233,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
       flavorName: composed,
       applicationId: deriveApplicationId(f.brandCode, composed, packagePrefix),
       storeId: store ? store.id : null,
+      // 传音默认 tracker 只属于传音商店：切到其它商店即清空（区块随之隐藏，避免隐藏的非法值卡住保存）。
+      adjustDefaultTracker: nextCode === TRANSSION_STORE_CODE ? f.adjustDefaultTracker : '',
       // 选中华为商店即自动打开 HMS（默认规则），除非运营已手动拨过这个开关。
       hmsEnabled: hmsTouched ? f.hmsEnabled : defaultHmsEnabled(f.brandCode, composed, brandHms),
     }));
@@ -252,6 +269,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
       afOneLinkHost: '',
       // 附加参数不唯一，随域名配置一起复制。
       extraQuery: src.extraQuery ? `?${src.extraQuery}` : '',
+      // 传音默认 tracker 属于源渠道自己的 Adjust app，且复制不带商店，不复制。
+      adjustDefaultTracker: '',
     });
     setTouched(false);
     setHmsTouched(false);
@@ -315,6 +334,8 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
       afOneLinkHost: normalizeAfOneLinkHost(form.afOneLinkHost ?? ''),
       // 总是带（含空串），清空才能生效。
       extraQuery: form.extraQuery?.trim() ?? '',
+      // 只有传音商店渠道带值；其它渠道恒传 ""（服务端也会拒收非传音渠道的非空值）。
+      adjustDefaultTracker: isTranssion ? normalizeAdjustDefaultTracker(form.adjustDefaultTracker ?? '') : '',
       // 开关总有确定值：保存即把该渠道固化为显式配置，之后不再随默认规则漂移。
       hmsEnabled: form.hmsEnabled ?? false,
     };
@@ -663,6 +684,55 @@ export function ChannelDrawer({ brandMeta }: { brandMeta: BrandMeta }) {
               </Field>
             )}
           </div>
+
+          {/* 7. 传音归因：仅应用商店为「传音」的渠道显示（ADR-0022） */}
+          {isTranssion && (
+            <div className="section-card">
+              <SectionHeading num={7}>
+                传音归因{' '}
+                <span className="font-normal text-muted text-[11.5px]">
+                  · 让 Palm Store 的安装记到传音名下，只有传音商店的包才会带上
+                </span>
+              </SectionHeading>
+              <Field
+                label="Adjust 默认 tracker"
+                hint="在本渠道的 Adjust app 里、网络 Transsion Holdings 下建的 tracker"
+                error={errOf('adjustDefaultTracker')}
+              >
+                <input
+                  className="field-input mono"
+                  placeholder="例如 abc123（留空 = 不设置）"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={form.adjustDefaultTracker ?? ''}
+                  onChange={(e) => set('adjustDefaultTracker', e.target.value)}
+                  onBlur={() => {
+                    const v = normalizeAdjustDefaultTracker(form.adjustDefaultTracker ?? '');
+                    if (v !== (form.adjustDefaultTracker ?? '')) set('adjustDefaultTracker', v);
+                  }}
+                />
+                <div className="mt-1 text-[11.5px] text-muted">
+                  可直接粘贴整条 tracker 链接，失焦后自动提取 token。修改后需重新打包才生效。
+                </div>
+                {(form.adjustDefaultTracker ?? '').trim() && !(form.adjustAppToken ?? '').trim() && (
+                  <div className="mt-2 text-[12px] text-[#92681a] bg-[#fef3c7] rounded-lg px-3 py-2">
+                    上面「Adjust 归因」未填 App Token，默认 tracker 不会生效。
+                  </div>
+                )}
+              </Field>
+              <Field label="AppsFlyer 预装名称" hint="传音商店的包自动写入（只读）">
+                <input
+                  className="field-input mono bg-[#f1f5f9] text-ink-2"
+                  value={TRANSSION_AF_PREINSTALL_NAME}
+                  readOnly
+                />
+                <div className="mt-1 text-[11.5px] text-muted">
+                  打包时写进 manifest 的 <span className="mono">AF_PRE_INSTALL_NAME</span>，与是否绑定 Adjust 无关。
+                </div>
+              </Field>
+            </div>
+          )}
         </div>
 
         {/* 脚 */}
@@ -788,6 +858,7 @@ function blankForm(brandCode: BrandMeta['code']): ChannelInput {
     adjustBpRawEvents: false,
     afOneLinkHost: '',
     extraQuery: '',
+    adjustDefaultTracker: '',
     liveVersion: '',
   };
 }

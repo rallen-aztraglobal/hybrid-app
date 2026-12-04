@@ -151,6 +151,12 @@ type Channel struct {
 	// APK 加载 ${域名URL}?palcode=X&<ExtraQuery>，改参数只需后台保存、不用重新打包。
 	// palcode 只能由 PalCode 字段提供，此处禁止出现。JSON 不带 omitempty，空串也显式带出。
 	ExtraQuery string `gorm:"column:extra_query;type:varchar(1024);not null;default:''" json:"extraQuery"`
+	// AdjustDefaultTracker：Adjust 默认跟踪链接（default tracker）的 token，运营在本渠道的 Adjust app 里
+	// 建好传音 tracker（网络 Transsion Holdings）后填入。**仅传音商店（store.code=tr）的渠道可填**
+	// （service 层校验，见 ADR-0022）：传音标记混进其它商店的包会把那些安装算到传音头上。
+	// 沿 manifest → adjust-tokens.json → BuildConfig 下发，APK 在 initSdk 前 setDefaultTracker。
+	// 空串 = 不设置。JSON 不带 omitempty，空串也显式带出。
+	AdjustDefaultTracker string `gorm:"column:adjust_default_tracker;type:varchar(32);not null;default:''" json:"adjustDefaultTracker"`
 
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 	UpdatedAt time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
@@ -180,6 +186,19 @@ func (c *Channel) EffectiveHMSEnabled(brandHMS bool) bool {
 		return *c.HMSEnabled
 	}
 	return DefaultHMSEnabled(brandHMS, c.FlavorName)
+}
+
+// StoreCodeTranssion 传音商店（Palm Store：TECNO / Infinix / itel）的 store.code（ADR-0022）。
+const StoreCodeTranssion = "tr"
+
+// TranssionAFPreinstallName 传音在 AppsFlyer 的预装名称（传音《AF 渠道包接入》文档给定的固定值）。
+// 传音商店的包在 manifest 写 meta-data AF_PRE_INSTALL_NAME=该值，AF 才会把安装记为传音渠道。
+const TranssionAFPreinstallName = "shalltry_int"
+
+// IsTranssionStore 该渠道是否属于传音商店（需已 Preload Store）。商店建渠道后不可改（会改包名），
+// 所以它是「是否打传音归因标记」的稳定判据。
+func (c *Channel) IsTranssionStore() bool {
+	return c.Store != nil && c.Store.Code == StoreCodeTranssion
 }
 
 // ChannelDomain 小渠道级域名覆盖（use_brand_domains=false 时生效）。

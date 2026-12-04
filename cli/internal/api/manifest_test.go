@@ -136,3 +136,36 @@ func TestManifestMapsAfOneLinkHost(t *testing.T) {
 		t.Errorf("缺省应为空串，实得 %q", got)
 	}
 }
+
+// TestManifestMapsTranssionMarkers 验证传音商店归因标记（ADR-0022）从后端 manifest 透传进 manifest.Channel。
+func TestManifestMapsTranssionMarkers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(envelopeJSON(t, map[string]any{
+			"brand": "bp",
+			"channels": []map[string]any{
+				{
+					"flavorName": "bpocmk70290_tr", "applicationId": "com.bingoplus.bpocmk70290.tr",
+					"palCode": "1", "appName": "A", "effectiveDomains": []string{"https://b.ph"},
+					"adjustDefaultTracker": "abc123", "afPreinstallName": "shalltry_int",
+				},
+				{
+					"flavorName": "bpocmk001", "applicationId": "com.bingoplus.bpocmk001",
+					"palCode": "2", "appName": "B", "effectiveDomains": []string{"https://b.ph"},
+				},
+			},
+		}))
+	}))
+	defer srv.Close()
+
+	m, err := New(srv.URL, "tok").Manifest(context.Background(), "bp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := m.Channels[0]; c.AdjustDefaultTracker != "abc123" || c.AfPreinstallName != "shalltry_int" {
+		t.Errorf("传音标记未透传，实得 %q / %q", c.AdjustDefaultTracker, c.AfPreinstallName)
+	}
+	if c := m.Channels[1]; c.AdjustDefaultTracker != "" || c.AfPreinstallName != "" {
+		t.Errorf("缺省应为空串，实得 %q / %q", c.AdjustDefaultTracker, c.AfPreinstallName)
+	}
+}

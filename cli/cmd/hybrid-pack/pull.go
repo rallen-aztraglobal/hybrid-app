@@ -87,6 +87,9 @@ func newPullCmd() *cobra.Command {
 				if res.OneLinkCount > 0 {
 					summary += fmt.Sprintf("，OneLink %d", res.OneLinkCount)
 				}
+				if res.AFPreinstallCount > 0 {
+					summary += fmt.Sprintf("，传音预装 %d", res.AFPreinstallCount)
+				}
 				pterm.Success.Println(summary)
 			}
 			if failed {

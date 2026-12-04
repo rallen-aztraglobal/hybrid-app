@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -37,6 +38,9 @@ type CreateChannelInput struct {
 	AfOneLinkHost string `json:"afOneLinkHost"`
 	// ExtraQuery：落地页自定义附加参数，选填，运营从 ? 开始手输（见 normalizeChannelExtraQuery）。
 	ExtraQuery string `json:"extraQuery"`
+	// AdjustDefaultTracker：Adjust 默认跟踪链接 token，选填。仅传音商店（store.code=tr）的渠道可填，
+	// 其它商店传非空 → 400（ADR-0022）。规范化见 normalizeAdjustDefaultTracker。
+	AdjustDefaultTracker string `json:"adjustDefaultTracker"`
 }
 
 // UpdateChannelInput 修改渠道入参（指针字段表示可选更新）。
@@ -71,6 +75,8 @@ type UpdateChannelInput struct {
 	AfOneLinkHost *string `json:"afOneLinkHost"`
 	// ExtraQuery：未传 = 不改动；传 "" = 清空；其它值规范化后保存（见 normalizeChannelExtraQuery）。
 	ExtraQuery *string `json:"extraQuery"`
+	// AdjustDefaultTracker：未传 = 不改动；传 "" = 清空；非空仅传音商店渠道可填（ADR-0022）。
+	AdjustDefaultTracker *string `json:"adjustDefaultTracker"`
 }
 
 // ListChannels 列表查询，并为每条渠道填充 latestApkUrl（按 flavor 取最近成功构建产物，ADR-0008）。
@@ -121,6 +127,10 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 	if err != nil {
 		return nil, err
 	}
+	defaultTracker, err := normalizeAdjustDefaultTracker(in.AdjustDefaultTracker)
+	if err != nil {
+		return nil, err
+	}
 
 	brand, err := s.repo.GetBrandByCode(ctx, in.BrandCode)
 	if err != nil {
@@ -141,6 +151,7 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 
 	// 若指定了应用商店，校验其存在且已启用；并要求 flavor 以 "_"+store.Code 结尾，
 	// 保证派生出的 applicationId 分段与所选商店一致。
+	storeCode := ""
 	if in.StoreID != nil {
 		store, err := s.repo.GetStoreByID(ctx, *in.StoreID)
 		if err != nil {
@@ -152,9 +163,13 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 		if !strings.HasSuffix(in.FlavorName, "_"+store.Code) {
 			return nil, errBadRequest(fmt.Sprintf("flavor 后缀与所选商店不一致（应以 _%s 结尾）", store.Code))
 		}
+		storeCode = store.Code
 	} else if strings.Contains(in.FlavorName, "_") {
 		// 下划线仅用于商店后缀分段；未选商店时不应出现，避免派生出无商店归属的点号包名。
 		return nil, errBadRequest("未选择应用商店时 flavor 不能包含下划线")
+	}
+	if err := validateAdjustDefaultTrackerStore(defaultTracker, storeCode == model.StoreCodeTranssion); err != nil {
+		return nil, err
 	}
 
 	// applicationId 派生（事实来源），不信任输入。
@@ -190,6 +205,8 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 		HMSEnabled:      in.HMSEnabled,
 		AfOneLinkHost:   afHost,
 		ExtraQuery:      extraQuery,
+
+		AdjustDefaultTracker: defaultTracker,
 	}
 	if in.AdjustBpRawEvents != nil {
 		ch.AdjustBpRawEvents = *in.AdjustBpRawEvents
@@ -317,6 +334,18 @@ func (s *Service) UpdateChannel(ctx context.Context, id uint64, in UpdateChannel
 			return nil, err
 		}
 		ch.ExtraQuery = q
+	}
+	// AdjustDefaultTracker：未传 = 不改动；传 "" = 清空；非空仅传音商店渠道可填（商店建后不可改，
+	// 以渠道当前所属商店为准）。
+	if in.AdjustDefaultTracker != nil {
+		tr, err := normalizeAdjustDefaultTracker(*in.AdjustDefaultTracker)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateAdjustDefaultTrackerStore(tr, ch.IsTranssionStore()); err != nil {
+			return nil, err
+		}
+		ch.AdjustDefaultTracker = tr
 	}
 	if in.Status != nil {
 		st := *in.Status
@@ -523,6 +552,76 @@ func (s *Service) ensureAfOneLinkHostUnique(ctx context.Context, host string, ex
 	}
 	if flavor != "" {
 		return errConflict(fmt.Sprintf("OneLink 子域名已被渠道 %s 使用", flavor))
+	}
+	return nil
+}
+
+// adjustTrackerTokenRe Adjust tracker token：字母数字（实际多为 6~7 位小写），放宽到 6~12 位，
+// 只拦明显填错的值（带空格、标点、整段说明文字等）。
+var adjustTrackerTokenRe = regexp.MustCompile(`^[A-Za-z0-9]{6,12}$`)
+
+// normalizeAdjustDefaultTracker 规范化并校验 Adjust 默认跟踪链接 token（服务端为准，前端镜像同一规则）：
+//  1. trim；结果为空 = 不设置（合法，返回 ""）；
+//  2. 容错运营直接粘贴整条 tracker 链接（见 trackerFromAdjustURL）；链接里找不到 tracker → 400，
+//     不能退而取路径里的普通单词（如 impression / welcome），那样会静默存进错误的 tracker；
+//  3. 非空必须匹配 adjustTrackerTokenRe，否则 400。
+func normalizeAdjustDefaultTracker(raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return "", nil
+	}
+	if strings.Contains(v, "://") {
+		tok, ok := trackerFromAdjustURL(v)
+		if !ok {
+			return "", errBadRequest("没能从链接里找到 Adjust tracker，请直接填 tracker token")
+		}
+		v = tok
+	}
+	if !adjustTrackerTokenRe.MatchString(v) {
+		return "", errBadRequest("Adjust 默认 tracker 应为 6~12 位字母数字的 tracker token")
+	}
+	return v, nil
+}
+
+// trackerFromAdjustURL 从一条 Adjust 链接里取 tracker token：
+//   - 优先读 adj_t / adjust_t 参数（go.link、adj.st 等深度链接，host 不限）；
+//   - 否则只认 Adjust 自家的 tracker 域名（*.adjust.com / *.adjust.net.in / *.adjust.world），
+//     取最后一段路径：https://app.adjust.com/<token>、https://view.adjust.com/impression/<token>；
+//   - 其它链接一律视为「找不到」。
+func trackerFromAdjustURL(raw string) (string, bool) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", false
+	}
+	q := u.Query()
+	for _, key := range []string{"adj_t", "adjust_t"} {
+		if t := strings.TrimSpace(q.Get(key)); t != "" {
+			return t, true
+		}
+	}
+	if !isAdjustTrackerHost(strings.ToLower(u.Hostname())) {
+		return "", false
+	}
+	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	last := segs[len(segs)-1]
+	return last, last != ""
+}
+
+// isAdjustTrackerHost 是否为 Adjust 自家的 tracker 域名（含 app. / view. / s2s. 等子域）。
+func isAdjustTrackerHost(host string) bool {
+	for _, d := range []string{"adjust.com", "adjust.net.in", "adjust.world"} {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return true
+		}
+	}
+	return false
+}
+
+// validateAdjustDefaultTrackerStore 非空的默认 tracker 只允许出现在传音商店渠道（ADR-0022）：
+// 传音标记混进其它商店的包，会把那些商店的安装归到传音名下。空串对任何渠道都合法。
+func validateAdjustDefaultTrackerStore(tracker string, isTranssion bool) error {
+	if tracker != "" && !isTranssion {
+		return errBadRequest("Adjust 默认 tracker 只用于应用商店为「传音」的渠道")
 	}
 	return nil
 }

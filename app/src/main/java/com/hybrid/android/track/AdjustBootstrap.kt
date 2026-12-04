@@ -93,6 +93,13 @@ object AdjustBootstrap {
         // 测试包（SANDBOX）把 SDK 日志开到 VERBOSE，logcat -s Adjust 能看到每个请求与服务端回包，
         // 便于排查「事件发了但面板没有」；生产包保持 SDK 默认（几乎静默）。
         if (BuildConfig.ENABLE_TEST_EVENTS) config.setLogLevel(LogLevel.VERBOSE)
+        // 传音商店渠道的默认跟踪链接（ADR-0022）：只有应用商店为「传音」的渠道才会被烧录非空值，
+        // 其余包为空、不调用。必须在 initSdk 之前设置——首个 session 包才会带上 default_tracker，
+        // Palm Store 来的（本会记成自然量的）安装才会归到传音 tracker 名下。
+        BuildConfig.ADJUST_DEFAULT_TRACKER.takeIf { it.isNotBlank() }?.let {
+            config.setDefaultTracker(it)
+            Log.d(TAG, "已设置 Adjust default tracker: $it")
+        }
         if (bpRawMode) {
             BpRawAdjustTracker.externalDeviceId?.takeIf { it.isNotBlank() }?.let {
                 config.setExternalDeviceId(it)

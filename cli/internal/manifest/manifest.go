@@ -89,6 +89,22 @@ type Channel struct {
 	// ExtraQuery 落地页自定义附加参数（服务端已规范化的 query 串、无前导 ?；空 = 无）。
 	// 写进 bootstrap.json 作首启兜底，运行时以 /api/app/config 下发的值为准。
 	ExtraQuery string `json:"extraQuery,omitempty"`
+	// AdjustDefaultTracker 传音商店渠道的 Adjust 默认跟踪链接 token（ADR-0022）。服务端只对
+	// store.code=tr 的渠道下发，其它渠道恒为空。renderAdjustTokens 把它写进 adjust-tokens.json
+	// 对应条目的 defaultTracker（仅当该渠道已绑定 App Token）。
+	AdjustDefaultTracker string `json:"adjustDefaultTracker,omitempty"`
+	// AfPreinstallName AppsFlyer 预装名称（传音固定 shalltry_int，ADR-0022）。服务端只对传音商店
+	// 渠道下发；renderAFPreinstall 据此渲染 app/appsflyer-preinstall.json。与 Adjust 是否绑定无关。
+	AfPreinstallName string `json:"afPreinstallName,omitempty"`
+}
+
+// AFPreinstallEntry 是 app/appsflyer-preinstall.json 中单个 applicationId 对应的配置（ADR-0022）。
+//
+// 键用 applicationId（ADR-0009 唯一标识）；app/build.gradle 按 variant.applicationId 查表，
+// 读 preinstallName 为对应变体合并 meta-data AF_PRE_INSTALL_NAME。字段名 preinstallName 是与
+// Android 侧约定的契约，不可改名。
+type AFPreinstallEntry struct {
+	PreinstallName string `json:"preinstallName"`
 }
 
 // OneLinkEntry 是 app/appsflyer-onelink.json 中单个 applicationId 对应的 OneLink 配置。
@@ -120,6 +136,11 @@ type AdjustTokenEntry struct {
 	// 的 Adjust 旁路块，读 entry.deepLinkHost 注入 BuildConfig 与 manifestPlaceholder
 	// （用于 App Link / Adjust deep link intent-filter 的 host）。
 	DeepLinkHost string `json:"deepLinkHost,omitempty"`
+	// DefaultTracker 传音商店渠道的 Adjust 默认跟踪链接 token（ADR-0022），omitempty：
+	// 非传音渠道或未填时不写出。消费方：app/build.gradle 的 Adjust 旁路块，读
+	// entry.defaultTracker 注入 BuildConfig.ADJUST_DEFAULT_TRACKER，AdjustBootstrap 在
+	// initSdk 前 setDefaultTracker。
+	DefaultTracker string `json:"defaultTracker,omitempty"`
 }
 
 // HuaweiStoreFlavorSuffix 华为商店包的 flavor 后缀（store.code = hw）。

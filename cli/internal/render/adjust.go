@@ -42,7 +42,12 @@ func renderAdjustTokens(r *repo.Repo, brand string, brandDeepLinkHost string, ch
 		if events == nil {
 			events = map[string]string{} // 兜底 nil → 空对象，避免序列化成 JSON null
 		}
-		entry := manifest.AdjustTokenEntry{AppToken: token, Events: events}
+		entry := manifest.AdjustTokenEntry{
+			AppToken: token,
+			Events:   events,
+			// 传音默认 tracker（ADR-0022）：服务端只对传音渠道下发，空则 omitempty 不落盘。
+			DefaultTracker: strings.TrimSpace(ch.AdjustDefaultTracker),
+		}
 		if ch.AdjustBpRawEvents {
 			entry.BpRawEvents = true
 			bpRawCount++

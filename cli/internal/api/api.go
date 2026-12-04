@@ -201,6 +201,10 @@ type serverManifest struct {
 		AfOneLinkHost string `json:"afOneLinkHost"`
 		// ExtraQuery 渠道落地页附加参数。必须拷进 manifest.Channel，否则 bootstrap.json 兜底不带参数。
 		ExtraQuery string `json:"extraQuery"`
+		// 传音商店归因标记（ADR-0022，服务端只对传音渠道下发）。同样必须拷进 manifest.Channel，
+		// 否则 adjust-tokens.json 缺 defaultTracker、appsflyer-preinstall.json 不生成，传音安装记成自然量。
+		AdjustDefaultTracker string `json:"adjustDefaultTracker"`
+		AfPreinstallName     string `json:"afPreinstallName"`
 		// HMSEnabled 渠道级 HMS 开关，后端已解析成有效值；指针保留「老后端未下发」的 nil 语义，
 		// 由 manifest.Channel.EffectiveHMS 回落默认规则（见上方 HMSEnabled 注释的由来）。
 		HMSEnabled *bool `json:"hmsEnabled"`
@@ -241,6 +245,9 @@ func (c *Client) Manifest(ctx context.Context, brand string) (*manifest.Manifest
 			AfOneLinkHost:     ch.AfOneLinkHost,
 			ExtraQuery:        ch.ExtraQuery,
 			HMSEnabled:        ch.HMSEnabled,
+
+			AdjustDefaultTracker: ch.AdjustDefaultTracker,
+			AfPreinstallName:     ch.AfPreinstallName,
 		})
 	}
 	return m, nil

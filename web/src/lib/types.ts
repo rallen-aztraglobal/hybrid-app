@@ -205,6 +205,11 @@ export interface Channel {
    * 随运行时配置下发，APK 加载 `${域名URL}?palcode=X&<附加参数>`，保存即生效、无需重新打包。
    */
   extraQuery?: string;
+  /**
+   * Adjust 默认跟踪链接 token（ADR-0022）。**仅应用商店为「传音」（store.code=tr）的渠道可填**，
+   * 服务端校验；空/缺省 = 不设置。改动需重新打包才生效。
+   */
+  adjustDefaultTracker?: string;
 }
 
 /**
@@ -257,6 +262,11 @@ export interface ChannelInput {
    * 落地页自定义附加参数（见 Channel.extraQuery），运营从 ? 开始手输。更新时 undefined = 不改，"" = 清空。
    */
   extraQuery?: string;
+  /**
+   * Adjust 默认跟踪链接 token（见 Channel.adjustDefaultTracker）。更新时 undefined = 不改，"" = 清空；
+   * 非传音商店的渠道表单总是提交 ""。
+   */
+  adjustDefaultTracker?: string;
 }
 
 /**

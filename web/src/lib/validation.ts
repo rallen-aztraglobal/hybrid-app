@@ -47,6 +47,59 @@ export function validateAfOneLinkHost(raw: string): string | null {
   return AF_ONELINK_HOST_RE.test(v) ? null : '格式应为 xxx.onelink.me';
 }
 
+/** 传音商店（Palm Store）的 store.code（ADR-0022）：只有这个商店的渠道才有传音归因区块。 */
+export const TRANSSION_STORE_CODE = 'tr';
+
+/** 传音在 AppsFlyer 的预装名称（固定值，服务端按商店自动下发，前端只做展示）。 */
+export const TRANSSION_AF_PREINSTALL_NAME = 'shalltry_int';
+
+const ADJUST_TRACKER_RE = /^[A-Za-z0-9]{6,12}$/;
+
+/**
+ * Adjust 默认 tracker 规范化（与服务端 normalizeAdjustDefaultTracker 一致）：trim；运营可能粘贴整条链接，
+ * 按 trackerFromAdjustUrl 取 token。**链接里找不到 tracker 时原样返回**，交给校验报错——不能退而取路径里的
+ * 普通单词（impression / welcome 等），那样会静默存进错误的 tracker。纯函数。
+ */
+export function normalizeAdjustDefaultTracker(raw: string): string {
+  const v = (raw ?? '').trim();
+  if (!v.includes('://')) return v;
+  return trackerFromAdjustUrl(v) ?? v;
+}
+
+/**
+ * 从 Adjust 链接里取 tracker token：优先 `adj_t` / `adjust_t` 参数（host 不限）；否则只认 Adjust 自家
+ * tracker 域名（*.adjust.com / *.adjust.net.in / *.adjust.world）的最后一段路径，如
+ * `https://app.adjust.com/<token>`、`https://view.adjust.com/impression/<token>`。找不到返回 null。
+ */
+function trackerFromAdjustUrl(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  for (const key of ['adj_t', 'adjust_t']) {
+    const t = u.searchParams.get(key)?.trim();
+    if (t) return t;
+  }
+  const host = u.hostname.toLowerCase();
+  const isAdjustHost = ['adjust.com', 'adjust.net.in', 'adjust.world'].some(
+    (d) => host === d || host.endsWith(`.${d}`),
+  );
+  if (!isAdjustHost) return null;
+  const segs = u.pathname.replace(/^\/+|\/+$/g, '').split('/');
+  const last = segs[segs.length - 1];
+  return last || null;
+}
+
+/** Adjust 默认 tracker 校验：空合法（不设置）；非空须为 6~12 位字母数字。返回错误信息或 null。 */
+export function validateAdjustDefaultTracker(raw: string): string | null {
+  const v = normalizeAdjustDefaultTracker(raw);
+  if (!v) return null;
+  if (v.includes('://')) return '没能从链接里找到 tracker，请直接填 tracker token';
+  return ADJUST_TRACKER_RE.test(v) ? null : '应为 6~12 位字母数字的 tracker token';
+}
+
 /**
  * 合成 flavor：基础 flavor + 可选商店后缀（下划线连接）。
  * 无商店（storeCode 为空）时行为不变，等于基础 flavor。
@@ -143,6 +196,11 @@ export function checkFormat(input: ChannelInput, baseFlavor?: string): FieldErro
   const afErr = validateAfOneLinkHost(input.afOneLinkHost ?? '');
   if (afErr) {
     errors.push({ field: 'afOneLinkHost', message: afErr });
+  }
+
+  const trackerErr = validateAdjustDefaultTracker(input.adjustDefaultTracker ?? '');
+  if (trackerErr) {
+    errors.push({ field: 'adjustDefaultTracker', message: trackerErr });
   }
 
   const extraErr = validateExtraQuery(input.extraQuery ?? '');
