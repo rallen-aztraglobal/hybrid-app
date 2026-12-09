@@ -73,7 +73,7 @@ type Options struct {
 	// HYBRID_PACK_APKSIGNER 或按 ANDROID_HOME/build-tools 自动探测最高版本）。
 	Apksigner string
 	// GradleExtraArgs 透传给 gradlew 的附加参数（构建机专用，不影响本地交互式打包）。
-	// 为 nil 时用 defaultGradleExtraArgs()：控制并发与跳过 lintVital，压低内存峰值。
+	// 为 nil 时用 defaultGradleExtraArgs()：控制并发、跳过 lintVital、Kotlin 不另起守护进程，压低内存峰值。
 	GradleExtraArgs []string
 	// buildFn 执行实际打包；为 nil 时用 build.Run（生产路径）。仅测试会注入桩。
 	buildFn func(ctx context.Context, r *repo.Repo, opt build.Options) (*build.Result, error)
@@ -136,6 +136,12 @@ func (o Options) pollInterval() time.Duration {
 //	--max-workers=2                            worker 并发上限（默认 = CPU 核数）
 //	-Pandroid.lint.checkReleaseBuilds=false    跳过 release 前的 lintVital 分析（内存大户，
 //	                                           且对产物无影响——它只做代码检查，不改 APK）
+//	-Pkotlin.compiler.execution.strategy=in-process
+//	                                           Kotlin 在 Gradle daemon 内编译，不另起 Kotlin
+//	                                           编译守护进程。那个进程继承 org.gradle.jvmargs 的
+//	                                           -Xmx2048m，常驻 1.1~1.7G 且编译完不退出，R8 阶段
+//	                                           仍占着内存；2026-12 线上连续 OOM 即因它与 Gradle
+//	                                           daemon 叠加超出物理内存。产物不变，只是编译换个进程跑。
 //
 // 本地交互式 hybrid-pack build 不走这里，开发机内存充足时行为不变（护栏：不动 Gradle 构建逻辑，
 // 这些只是命令行参数）。可用 HYBRID_PACK_GRADLE_ARGS 覆盖（空格分隔；设为 "-" 表示不加任何参数）。
@@ -148,7 +154,11 @@ func defaultGradleExtraArgs() []string {
 			return f
 		}
 	}
-	return []string{"--max-workers=2", "-Pandroid.lint.checkReleaseBuilds=false"}
+	return []string{
+		"--max-workers=2",
+		"-Pandroid.lint.checkReleaseBuilds=false",
+		"-Pkotlin.compiler.execution.strategy=in-process",
+	}
 }
 
 func (o Options) gradleExtraArgs() []string {

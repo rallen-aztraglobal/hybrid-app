@@ -109,6 +109,11 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.builder
     restart: unless-stopped
+    # 允许打包进程用 swap。cgroup v1 下容器默认继承 docker 父 cgroup 的 swappiness，而阿里云镜像
+    # 开机是 0（/etc/sysctl.conf），docker 父 cgroup 也就是 0 → 宿主 /swapfile 对容器完全无效，
+    # 内存一紧内核直接 OOM 杀 Gradle（2026-12-07~08 连续失败）。这里显式给 10，不依赖宿主状态。
+    # cgroup v2 宿主上 docker 只打警告并忽略该项，不影响启动。
+    mem_swappiness: 10
     environment:
       HYBRID_SERVER_URL: "http://go-api:8090"      # ← 固定内网；合并部署免 API_BASE_URL。
       HYBRID_RUNNER_TOKEN: "${RUNNER_TOKEN:-}"      # 与 go-api 的 RUNNER_TOKEN 同值。
