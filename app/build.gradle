@@ -48,8 +48,8 @@ def oneLinkCfg = file("appsflyer-onelink.json").exists()
         ? new groovy.json.JsonSlurper().parse(file("appsflyer-onelink.json"))
         : [:]
 
-// appsflyer-preinstall.json（CLI 从 Console 渲染，已 gitignore，可能不存在 = 没有传音商店渠道，ADR-0022）。
-// 格式：{ "<applicationId>": { "preinstallName": "shalltry_int" } }。服务端只对应用商店为「传音」的渠道下发，
+// appsflyer-preinstall.json（CLI 从 Console 渲染，已 gitignore，可能不存在 = 没有开传音归因的渠道，ADR-0022）。
+// 格式：{ "<applicationId>": { "preinstallName": "shalltry_int" } }。服务端只对开了「传音归因」的渠道下发，
 // 供下面的 onVariants 旁路块给对应变体合并 meta-data AF_PRE_INSTALL_NAME。
 def afPreinstallCfg = file("appsflyer-preinstall.json").exists()
         ? new groovy.json.JsonSlurper().parse(file("appsflyer-preinstall.json"))

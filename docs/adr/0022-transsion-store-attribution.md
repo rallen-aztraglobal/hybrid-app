@@ -23,3 +23,14 @@
   - 新建一个 `transsion` 构建变体（传音需求文档里的示例）：我们每个小渠道本来就是独立 flavor，商店也已经是渠道属性，再加一层变体是重复建设，并且要改 Gradle flavor 逻辑 → 放弃。
   - AF 预装名做成渠道级可填字段：值是固定的，运营要逐个填，还可能填到非传音包上 → 放弃。
   - AF 用代码方式 `setPreinstallAttribution`（传音文档方式 1.2）：效果相同，但 yw 和传音用 `apkanalyzer` 查 manifest 验收，manifest 方式可以直接被查到 → 选 manifest 方式。
+
+## 修订（2026-12-09）：渠道级「传音归因」开关
+
+- **背景**：运营需要给**非传音商店**的包也打上传音归因标记（交给传音分发、但商店不是 tr 的包），原判据「只有 `store.code = tr`」覆盖不了；反过来传音商店的包也可能需要临时关掉。
+- **决策**：
+  1. 渠道新增三态字段 `transsion_attribution`（API `transsionAttribution`，迁移 000024），与 `hms_enabled` 同构：`NULL` = 跟随默认规则（**商店为传音即开，其它商店 / 未选商店不开**，`model.DefaultTranssionAttribution`），`true/false` = 显式指定。最终值见 `model.Channel.EffectiveTranssionAttribution`。
+  2. 上文决策 1、2、3 里的判据「`store.code = tr`」一律改为「`EffectiveTranssionAttribution()` 为真」：manifest 只对开了开关的渠道下发 `afPreinstallName` 与 `adjustDefaultTracker`；非空 tracker 只允许出现在开了开关的渠道，关开关时须同时清空 tracker（否则 400）；请求里开关和 tracker 都没传时不校验，避免历史值卡住无关修改。
+  3. Console 渠道表单第 7 块「传音归因」对所有渠道都显示，顶部是开关：新增时跟随所选商店自动开 / 关（运营拨过就不再跟随）；开关关着时隐藏 tracker 输入、不校验、提交恒为空；非传音商店的包打开、或传音商店的包关闭时给出提示。保存即把开关固化为显式值。
+  4. CLI、`app/build.gradle`、APK 不改：它们只认 manifest 下发的两个字段，本来就与商店无关。
+- **理由**：不回填存量数据——生产走 GORM AutoMigrate，SQL 回填不会执行；三态保证加列后存量行为 `NULL` 与改动前一字不差（传音包照常带标记，其它包照常不带）。
+- **后果**：「标记混进其它商店的包、把那些安装算到传音头上」从「系统上不可能」变成「运营显式打开才会发生」，表单上有提示兜底。验收口径不变：`apkanalyzer manifest print` 查 `AF_PRE_INSTALL_NAME`，开了开关的包有、关着的包没有。

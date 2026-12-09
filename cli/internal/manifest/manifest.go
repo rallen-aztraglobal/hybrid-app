@@ -89,11 +89,11 @@ type Channel struct {
 	// ExtraQuery 落地页自定义附加参数（服务端已规范化的 query 串、无前导 ?；空 = 无）。
 	// 写进 bootstrap.json 作首启兜底，运行时以 /api/app/config 下发的值为准。
 	ExtraQuery string `json:"extraQuery,omitempty"`
-	// AdjustDefaultTracker 传音商店渠道的 Adjust 默认跟踪链接 token（ADR-0022）。服务端只对
-	// store.code=tr 的渠道下发，其它渠道恒为空。renderAdjustTokens 把它写进 adjust-tokens.json
+	// AdjustDefaultTracker 传音归因渠道的 Adjust 默认跟踪链接 token（ADR-0022）。服务端只对
+	// 开了「传音归因」的渠道下发（未显式配置时商店为传音即开），其它渠道恒为空。renderAdjustTokens 把它写进 adjust-tokens.json
 	// 对应条目的 defaultTracker（仅当该渠道已绑定 App Token）。
 	AdjustDefaultTracker string `json:"adjustDefaultTracker,omitempty"`
-	// AfPreinstallName AppsFlyer 预装名称（传音固定 shalltry_int，ADR-0022）。服务端只对传音商店
+	// AfPreinstallName AppsFlyer 预装名称（传音固定 shalltry_int，ADR-0022）。服务端只对开了传音归因的
 	// 渠道下发；renderAFPreinstall 据此渲染 app/appsflyer-preinstall.json。与 Adjust 是否绑定无关。
 	AfPreinstallName string `json:"afPreinstallName,omitempty"`
 }
@@ -136,8 +136,8 @@ type AdjustTokenEntry struct {
 	// 的 Adjust 旁路块，读 entry.deepLinkHost 注入 BuildConfig 与 manifestPlaceholder
 	// （用于 App Link / Adjust deep link intent-filter 的 host）。
 	DeepLinkHost string `json:"deepLinkHost,omitempty"`
-	// DefaultTracker 传音商店渠道的 Adjust 默认跟踪链接 token（ADR-0022），omitempty：
-	// 非传音渠道或未填时不写出。消费方：app/build.gradle 的 Adjust 旁路块，读
+	// DefaultTracker 传音归因渠道的 Adjust 默认跟踪链接 token（ADR-0022），omitempty：
+	// 未开传音归因或未填时不写出。消费方：app/build.gradle 的 Adjust 旁路块，读
 	// entry.defaultTracker 注入 BuildConfig.ADJUST_DEFAULT_TRACKER，AdjustBootstrap 在
 	// initSdk 前 setDefaultTracker。
 	DefaultTracker string `json:"defaultTracker,omitempty"`

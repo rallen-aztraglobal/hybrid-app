@@ -3774,7 +3774,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "adjustDefaultTracker": {
-                    "description": "AdjustDefaultTracker：Adjust 默认跟踪链接 token，选填。仅传音商店（store.code=tr）的渠道可填，\n其它商店传非空 → 400（ADR-0022）。规范化见 normalizeAdjustDefaultTracker。",
+                    "description": "AdjustDefaultTracker：Adjust 默认跟踪链接 token，选填。仅开启了传音归因的渠道可填，\n未开启却传非空 → 400（ADR-0022）。规范化见 normalizeAdjustDefaultTracker。",
                     "type": "string"
                 },
                 "adjustEvents": {
@@ -3818,6 +3818,10 @@ const docTemplate = `{
                 },
                 "storeId": {
                     "type": "integer"
+                },
+                "transsionAttribution": {
+                    "description": "TranssionAttribution 是否打传音归因标记：不传（null）= 跟随默认规则（应用商店为传音即开），\n传 true/false = 该渠道显式指定，非传音商店的包也可以开（见 model.Channel.TranssionAttribution）。",
+                    "type": "boolean"
                 }
             }
         },
@@ -3867,7 +3871,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "adjustDefaultTracker": {
-                    "description": "AdjustDefaultTracker：传音渠道的 Adjust 默认跟踪链接 token，CLI 写进 adjust-tokens.json 的\ndefaultTracker（随 appToken 一起，未绑定 Adjust 的渠道自然不生效）。仅传音商店渠道下发。",
+                    "description": "AdjustDefaultTracker：传音渠道的 Adjust 默认跟踪链接 token，CLI 写进 adjust-tokens.json 的\ndefaultTracker（随 appToken 一起，未绑定 Adjust 的渠道自然不生效）。仅开了传音归因的渠道下发。",
                     "type": "string"
                 },
                 "adjustEvents": {
@@ -3881,7 +3885,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "afPreinstallName": {
-                    "description": "AfPreinstallName：AppsFlyer 预装名称（传音固定 shalltry_int），CLI 渲染 app/appsflyer-preinstall.json，\nbuild.gradle 据此给该变体合并 meta-data AF_PRE_INSTALL_NAME。与 Adjust 是否绑定无关。仅传音商店渠道下发。",
+                    "description": "AfPreinstallName：AppsFlyer 预装名称（传音固定 shalltry_int），CLI 渲染 app/appsflyer-preinstall.json，\nbuild.gradle 据此给该变体合并 meta-data AF_PRE_INSTALL_NAME。与 Adjust 是否绑定无关。仅开了传音归因的渠道下发。",
                     "type": "string"
                 },
                 "appName": {
@@ -4313,7 +4317,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "adjustDefaultTracker": {
-                    "description": "AdjustDefaultTracker：未传 = 不改动；传 \"\" = 清空；非空仅传音商店渠道可填（ADR-0022）。",
+                    "description": "AdjustDefaultTracker：未传 = 不改动；传 \"\" = 清空；非空仅开启了传音归因的渠道可填（ADR-0022）。",
                     "type": "string"
                 },
                 "adjustEvents": {
@@ -4354,6 +4358,10 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "transsionAttribution": {
+                    "description": "TranssionAttribution 是否打传音归因标记：未传 = 不改动（含保持「跟随默认规则」的 NULL 状态）；\n传 true/false = 显式固化该渠道的取值。关闭时须同时清空 adjustDefaultTracker，否则 400。",
+                    "type": "boolean"
                 }
             }
         },

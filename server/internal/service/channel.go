@@ -38,9 +38,12 @@ type CreateChannelInput struct {
 	AfOneLinkHost string `json:"afOneLinkHost"`
 	// ExtraQuery：落地页自定义附加参数，选填，运营从 ? 开始手输（见 normalizeChannelExtraQuery）。
 	ExtraQuery string `json:"extraQuery"`
-	// AdjustDefaultTracker：Adjust 默认跟踪链接 token，选填。仅传音商店（store.code=tr）的渠道可填，
-	// 其它商店传非空 → 400（ADR-0022）。规范化见 normalizeAdjustDefaultTracker。
+	// AdjustDefaultTracker：Adjust 默认跟踪链接 token，选填。仅开启了传音归因的渠道可填，
+	// 未开启却传非空 → 400（ADR-0022）。规范化见 normalizeAdjustDefaultTracker。
 	AdjustDefaultTracker string `json:"adjustDefaultTracker"`
+	// TranssionAttribution 是否打传音归因标记：不传（null）= 跟随默认规则（应用商店为传音即开），
+	// 传 true/false = 该渠道显式指定，非传音商店的包也可以开（见 model.Channel.TranssionAttribution）。
+	TranssionAttribution *bool `json:"transsionAttribution"`
 }
 
 // UpdateChannelInput 修改渠道入参（指针字段表示可选更新）。
@@ -75,8 +78,11 @@ type UpdateChannelInput struct {
 	AfOneLinkHost *string `json:"afOneLinkHost"`
 	// ExtraQuery：未传 = 不改动；传 "" = 清空；其它值规范化后保存（见 normalizeChannelExtraQuery）。
 	ExtraQuery *string `json:"extraQuery"`
-	// AdjustDefaultTracker：未传 = 不改动；传 "" = 清空；非空仅传音商店渠道可填（ADR-0022）。
+	// AdjustDefaultTracker：未传 = 不改动；传 "" = 清空；非空仅开启了传音归因的渠道可填（ADR-0022）。
 	AdjustDefaultTracker *string `json:"adjustDefaultTracker"`
+	// TranssionAttribution 是否打传音归因标记：未传 = 不改动（含保持「跟随默认规则」的 NULL 状态）；
+	// 传 true/false = 显式固化该渠道的取值。关闭时须同时清空 adjustDefaultTracker，否则 400。
+	TranssionAttribution *bool `json:"transsionAttribution"`
 }
 
 // ListChannels 列表查询，并为每条渠道填充 latestApkUrl（按 flavor 取最近成功构建产物，ADR-0008）。
@@ -168,7 +174,11 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 		// 下划线仅用于商店后缀分段；未选商店时不应出现，避免派生出无商店归属的点号包名。
 		return nil, errBadRequest("未选择应用商店时 flavor 不能包含下划线")
 	}
-	if err := validateAdjustDefaultTrackerStore(defaultTracker, storeCode == model.StoreCodeTranssion); err != nil {
+	transsionOn := model.DefaultTranssionAttribution(storeCode)
+	if in.TranssionAttribution != nil {
+		transsionOn = *in.TranssionAttribution
+	}
+	if err := validateAdjustDefaultTrackerAttribution(defaultTracker, transsionOn); err != nil {
 		return nil, err
 	}
 
@@ -207,6 +217,7 @@ func (s *Service) CreateChannel(ctx context.Context, in CreateChannelInput) (*mo
 		ExtraQuery:      extraQuery,
 
 		AdjustDefaultTracker: defaultTracker,
+		TranssionAttribution: in.TranssionAttribution,
 	}
 	if in.AdjustBpRawEvents != nil {
 		ch.AdjustBpRawEvents = *in.AdjustBpRawEvents
@@ -335,17 +346,24 @@ func (s *Service) UpdateChannel(ctx context.Context, id uint64, in UpdateChannel
 		}
 		ch.ExtraQuery = q
 	}
-	// AdjustDefaultTracker：未传 = 不改动；传 "" = 清空；非空仅传音商店渠道可填（商店建后不可改，
-	// 以渠道当前所属商店为准）。
+	// TranssionAttribution：未传 = 不改动（保持 NULL 的「跟随默认」语义）；传了就固化成显式值。
+	// AdjustDefaultTracker：未传 = 不改动；传 "" = 清空。
+	// 两者任一传了，就按改完后的最终状态校验「非空 tracker 只能出现在开了传音归因的渠道」；
+	// 都没传则不校验，避免库里的历史值卡住无关字段的修改（如卡片上只改线上版本号）。
+	if in.TranssionAttribution != nil {
+		ch.TranssionAttribution = in.TranssionAttribution
+	}
 	if in.AdjustDefaultTracker != nil {
 		tr, err := normalizeAdjustDefaultTracker(*in.AdjustDefaultTracker)
 		if err != nil {
 			return nil, err
 		}
-		if err := validateAdjustDefaultTrackerStore(tr, ch.IsTranssionStore()); err != nil {
+		ch.AdjustDefaultTracker = tr
+	}
+	if in.TranssionAttribution != nil || in.AdjustDefaultTracker != nil {
+		if err := validateAdjustDefaultTrackerAttribution(ch.AdjustDefaultTracker, ch.EffectiveTranssionAttribution()); err != nil {
 			return nil, err
 		}
-		ch.AdjustDefaultTracker = tr
 	}
 	if in.Status != nil {
 		st := *in.Status
@@ -617,11 +635,12 @@ func isAdjustTrackerHost(host string) bool {
 	return false
 }
 
-// validateAdjustDefaultTrackerStore 非空的默认 tracker 只允许出现在传音商店渠道（ADR-0022）：
-// 传音标记混进其它商店的包，会把那些商店的安装归到传音名下。空串对任何渠道都合法。
-func validateAdjustDefaultTrackerStore(tracker string, isTranssion bool) error {
-	if tracker != "" && !isTranssion {
-		return errBadRequest("Adjust 默认 tracker 只用于应用商店为「传音」的渠道")
+// validateAdjustDefaultTrackerAttribution 非空的默认 tracker 只允许出现在开了传音归因的渠道
+// （ADR-0022 修订）：关着开关还留着 tracker，Console 上看不到、manifest 也不下发，只会让人误以为生效了。
+// 空串对任何渠道都合法。
+func validateAdjustDefaultTrackerAttribution(tracker string, transsionOn bool) error {
+	if tracker != "" && !transsionOn {
+		return errBadRequest("Adjust 默认 tracker 只用于开启了「传音归因」的渠道，关闭开关时请一并清空")
 	}
 	return nil
 }

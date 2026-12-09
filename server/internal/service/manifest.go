@@ -62,14 +62,15 @@ type ManifestChannel struct {
 	// ExtraQuery：落地页自定义附加参数（已规范化），CLI 写进 bootstrap.json 作首启兜底；
 	// 运行时以 /api/app/config 下发的值为准。空 = 无，omitempty 不下发。
 	ExtraQuery string `json:"extraQuery,omitempty"`
-	// 以下两项是传音商店归因标记（ADR-0022），**只对 store.code=tr 的渠道下发**，其它渠道恒不带
-	// （omitempty），即使库里残留了值也不会进包：传音标记混进其它商店的包会把那些安装算到传音头上。
+	// 以下两项是传音归因标记（ADR-0022 及其修订），**只对开了传音归因的渠道下发**（未显式配置时
+	// 商店为传音即开，见 model.Channel.EffectiveTranssionAttribution），其它渠道恒不带（omitempty），
+	// 即使库里残留了值也不会进包：传音标记混进不该带的包会把那些安装算到传音头上。
 
 	// AdjustDefaultTracker：传音渠道的 Adjust 默认跟踪链接 token，CLI 写进 adjust-tokens.json 的
-	// defaultTracker（随 appToken 一起，未绑定 Adjust 的渠道自然不生效）。仅传音商店渠道下发。
+	// defaultTracker（随 appToken 一起，未绑定 Adjust 的渠道自然不生效）。仅开了传音归因的渠道下发。
 	AdjustDefaultTracker string `json:"adjustDefaultTracker,omitempty"`
 	// AfPreinstallName：AppsFlyer 预装名称（传音固定 shalltry_int），CLI 渲染 app/appsflyer-preinstall.json，
-	// build.gradle 据此给该变体合并 meta-data AF_PRE_INSTALL_NAME。与 Adjust 是否绑定无关。仅传音商店渠道下发。
+	// build.gradle 据此给该变体合并 meta-data AF_PRE_INSTALL_NAME。与 Adjust 是否绑定无关。仅开了传音归因的渠道下发。
 	AfPreinstallName string `json:"afPreinstallName,omitempty"`
 }
 
@@ -139,7 +140,8 @@ func (s *Service) BuildManifestForBrand(ctx context.Context, scope auth.Scope, b
 			adjustToken = *ch.AdjustAppToken
 		}
 		defaultTracker, afPreinstall := "", ""
-		if ch.IsTranssionStore() {
+		// 传音归因开关（ADR-0022 修订）：显式配置优先，未配置则商店为传音即开。
+		if ch.EffectiveTranssionAttribution() {
 			// 再按格式过一道：库里的值若是绕过 service 直接写入的脏数据（带引号、尖括号等），
 			// 原样下发会让 build.gradle 拼出的 BuildConfig 编译失败，宁可不设 tracker。
 			if adjustTrackerTokenRe.MatchString(ch.AdjustDefaultTracker) {

@@ -54,7 +54,7 @@ type Result struct {
 	HMSEnabledCount  int // 集成华为 HMS/OAID（hms-channels.json 中值为 true）的渠道数
 	Conflicts        []csvio.Conflict
 
-	// AFPreinstallCount 写入 appsflyer-preinstall.json 的渠道数（传音商店渠道，ADR-0022）。
+	// AFPreinstallCount 写入 appsflyer-preinstall.json 的渠道数（开了传音归因的渠道，ADR-0022）。
 	AFPreinstallCount int
 }
 
@@ -174,8 +174,8 @@ func RenderManifest(ctx context.Context, r *repo.Repo, src api.ManifestSource, m
 	}
 	res.OneLinkCount = oneLinkCount
 
-	// 4c) 渲染 app/appsflyer-preinstall.json：只收录带 afPreinstallName 的渠道（服务端只对传音商店
-	//     渠道下发），键=applicationId，供 app/build.gradle 合并 meta-data AF_PRE_INSTALL_NAME（ADR-0022）。
+	// 4c) 渲染 app/appsflyer-preinstall.json：只收录带 afPreinstallName 的渠道（服务端只对开了传音
+	//     归因的渠道下发），键=applicationId，供 app/build.gradle 合并 meta-data AF_PRE_INSTALL_NAME（ADR-0022）。
 	preinstallCount, err := renderAFPreinstall(r, m.Brand, m.Channels, opt)
 	if err != nil {
 		return res, err

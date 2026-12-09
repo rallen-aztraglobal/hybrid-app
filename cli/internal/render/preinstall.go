@@ -11,9 +11,9 @@ import (
 	"github.com/hybrid-app/cli/internal/repo"
 )
 
-// renderAFPreinstall 渲染 app/appsflyer-preinstall.json（传音商店 AppsFlyer 预装归因，ADR-0022）。
+// renderAFPreinstall 渲染 app/appsflyer-preinstall.json（传音 AppsFlyer 预装归因，ADR-0022）。
 //
-// 服务端只对传音商店（store.code=tr）的渠道下发 afPreinstallName（固定 shalltry_int），
+// 服务端只对开了「传音归因」的渠道下发 afPreinstallName（固定 shalltry_int；未显式配置时商店为传音即开），
 // app/build.gradle 据此给对应变体合并 meta-data AF_PRE_INSTALL_NAME。
 // 只收录 AfPreinstallName 非空（trim 后）的渠道，键用派生后的 applicationId（ADR-0009）；
 // 值原样透传，不做格式校验（以服务端为准）。与 renderOneLink 同构（合并 / 清理残留规则一致）。
@@ -24,7 +24,7 @@ func renderAFPreinstall(r *repo.Repo, brand string, channels []manifest.Channel,
 	for _, ch := range channels {
 		name := strings.TrimSpace(ch.AfPreinstallName)
 		if name == "" {
-			// 非传音渠道 → 不写入，该变体 manifest 不带 AF_PRE_INSTALL_NAME。
+			// 没开传音归因的渠道 → 不写入，该变体 manifest 不带 AF_PRE_INSTALL_NAME。
 			continue
 		}
 		appID := manifest.DeriveApplicationID(brand, ch.Flavor)
@@ -59,13 +59,13 @@ func renderAFPreinstall(r *repo.Repo, brand string, channels []manifest.Channel,
 		// 没有任何传音渠道：不留空文件，并清理可能残留的旧文件。构建机工作区跨任务持久化（ADR-0008），
 		// 残留文件会让本不该带传音标记的包继续带上 AF_PRE_INSTALL_NAME。
 		if opt.DryRun {
-			opt.logf("  [dry-run] 该品牌（%s）无传音商店渠道，%s 将保持缺省/被清理", brand, rel(r, dest))
+			opt.logf("  [dry-run] 该品牌（%s）无开传音归因的渠道，%s 将保持缺省/被清理", brand, rel(r, dest))
 			return 0, nil
 		}
 		if err := os.Remove(dest); err != nil && !os.IsNotExist(err) {
 			opt.logf("  警告: 清理残留 appsflyer-preinstall.json 失败（%v）", err)
 		} else {
-			opt.logf("  ⏭ 该品牌（%s）无传音商店渠道，跳过 appsflyer-preinstall.json", brand)
+			opt.logf("  ⏭ 该品牌（%s）无开传音归因的渠道，跳过 appsflyer-preinstall.json", brand)
 		}
 		return 0, nil
 	}
@@ -77,7 +77,7 @@ func renderAFPreinstall(r *repo.Repo, brand string, channels []manifest.Channel,
 	data = append(data, '\n')
 
 	if opt.DryRun {
-		opt.logf("  [dry-run] 将写 %s（%d 个传音商店渠道）", rel(r, dest), len(entries))
+		opt.logf("  [dry-run] 将写 %s（%d 个传音归因渠道）", rel(r, dest), len(entries))
 		return len(entries), nil
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
@@ -86,7 +86,7 @@ func renderAFPreinstall(r *repo.Repo, brand string, channels []manifest.Channel,
 	if err := os.WriteFile(dest, data, 0o644); err != nil {
 		return 0, fmt.Errorf("写 %s 失败: %w", dest, err)
 	}
-	opt.logf("  appsflyer-preinstall.json 已落地 → %s（%d 个传音商店渠道）", rel(r, dest), len(entries))
+	opt.logf("  appsflyer-preinstall.json 已落地 → %s（%d 个传音归因渠道）", rel(r, dest), len(entries))
 	return len(entries), nil
 }
 

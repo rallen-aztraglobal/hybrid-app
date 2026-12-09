@@ -312,6 +312,8 @@ interface ChannelDTO {
   extraQuery?: string | null;
   /** 传音默认 tracker（ADR-0022）；后端总是带出，空串 = 未设置。 */
   adjustDefaultTracker?: string | null;
+  /** 传音归因开关（ADR-0022 修订）；null = 未显式配置，按商店推断。见 types.ts Channel.transsionAttribution。 */
+  transsionAttribution?: boolean | null;
 }
 function adaptChannel(c: ChannelDTO, brandHint?: BrandCode): Channel {
   const brandCode = (c.brandCode ?? c.brand?.code ?? brandHint ?? 'ap') as BrandCode;
@@ -344,6 +346,8 @@ function adaptChannel(c: ChannelDTO, brandHint?: BrandCode): Channel {
     afOneLinkHost: c.afOneLinkHost ?? '',
     extraQuery: c.extraQuery || undefined,
     adjustDefaultTracker: c.adjustDefaultTracker || undefined,
+    // null（未显式配置）保持 undefined，交给 defaultTranssionAttribution 按商店推断，不要塌成 false。
+    transsionAttribution: c.transsionAttribution ?? undefined,
   };
 }
 
@@ -605,8 +609,10 @@ export const channelApi = {
             adjustBpRawEvents: input.adjustBpRawEvents ?? false,
             afOneLinkHost: normalizeAfOneLinkHost(input.afOneLinkHost ?? ''),
             extraQuery: input.extraQuery?.trim() ?? '',
-            // 传音默认 tracker：非传音商店服务端拒收非空值，表单对非传音渠道恒传 ""。
+            // 传音默认 tracker：没开传音归因时服务端拒收非空值，表单在开关关着时恒传 ""。
             adjustDefaultTracker: normalizeAdjustDefaultTracker(input.adjustDefaultTracker ?? ''),
+            // 传音归因开关：未给 = null，服务端按商店推断（传音开、其它关）。
+            transsionAttribution: input.transsionAttribution ?? null,
           }),
         });
         const ch = adaptChannel(created, input.brandCode);
@@ -650,6 +656,8 @@ export const channelApi = {
             ...(input.adjustDefaultTracker === undefined
               ? {}
               : { adjustDefaultTracker: normalizeAdjustDefaultTracker(input.adjustDefaultTracker) }),
+            // 传音归因开关：同上，undefined = 不改；表单总有确定值，保存即固化为显式配置。
+            ...(input.transsionAttribution === undefined ? {} : { transsionAttribution: input.transsionAttribution }),
           }),
         });
         const ch = adaptChannel(updated, input.brandCode);
@@ -663,6 +671,8 @@ export const channelApi = {
         if (input.extraQuery === undefined) next.extraQuery = mockDb.getChannel(id)?.extraQuery;
         if (input.adjustDefaultTracker === undefined)
           next.adjustDefaultTracker = mockDb.getChannel(id)?.adjustDefaultTracker;
+        if (input.transsionAttribution === undefined)
+          next.transsionAttribution = mockDb.getChannel(id)?.transsionAttribution;
         return mockDb.upsertChannel(next);
       },
     );
@@ -1750,6 +1760,7 @@ function inputToChannel(input: ChannelInput): Channel {
     adjustBpRawEvents: input.adjustBpRawEvents ?? false,
     afOneLinkHost: normalizeAfOneLinkHost(input.afOneLinkHost ?? ''),
     adjustDefaultTracker: normalizeAdjustDefaultTracker(input.adjustDefaultTracker ?? '') || undefined,
+    transsionAttribution: input.transsionAttribution,
     // mock 复刻后端规范化：去前导 ?/&、空段，最小转义。
     extraQuery:
       splitExtraQuery(input.extraQuery ?? '')

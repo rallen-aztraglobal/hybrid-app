@@ -25,4 +25,4 @@
 | [0019](./0019-popup-module.md) | 马甲包弹窗：后台只管开关与素材、频控写死客户端、埋点入库即按天聚合 | 提议 |
 | [0020](./0020-per-package-deeplink-scheme.md) | deeplink scheme 按包区分：scheme = applicationId，品牌级 scheme 仅兼容保留 | 已采纳 |
 | [0021](./0021-appsflyer-onelink-app-links.md) | AppsFlyer OneLink 拉活：渠道级 OneLink 子域名，按变体生成 App Links | 已采纳 |
-| [0022](./0022-transsion-store-attribution.md) | 传音商店渠道包归因标记：按商店自动打 AF 预装名，渠道级填 Adjust 默认 tracker | 已采纳 |
+| [0022](./0022-transsion-store-attribution.md) | 传音商店渠道包归因标记：按商店自动打 AF 预装名，渠道级填 Adjust 默认 tracker | 已采纳（2026-12-09 修订：渠道级开关，非传音商店也可开） |

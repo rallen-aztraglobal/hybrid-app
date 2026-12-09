@@ -136,8 +136,8 @@ func (r *Repo) AppAppsFlyerOneLinkJSON() string {
 
 // AppAppsFlyerPreinstallJSON 返回 app/appsflyer-preinstall.json 路径（ADR-0022）。
 // 该文件由 CLI pull/build 渲染：{ "<applicationId>": { "preinstallName": "shalltry_int" } }，
-// 供 app/build.gradle 按 applicationId 给传音商店变体合并 meta-data AF_PRE_INSTALL_NAME。
-// 作为渲染产物不进 git；没有传音商店渠道时该文件不存在。
+// 供 app/build.gradle 按 applicationId 给开了传音归因的变体合并 meta-data AF_PRE_INSTALL_NAME。
+// 作为渲染产物不进 git；没有开传音归因的渠道时该文件不存在。
 func (r *Repo) AppAppsFlyerPreinstallJSON() string {
 	return filepath.Join(r.Root, "app", "appsflyer-preinstall.json")
 }

@@ -201,7 +201,7 @@ type serverManifest struct {
 		AfOneLinkHost string `json:"afOneLinkHost"`
 		// ExtraQuery 渠道落地页附加参数。必须拷进 manifest.Channel，否则 bootstrap.json 兜底不带参数。
 		ExtraQuery string `json:"extraQuery"`
-		// 传音商店归因标记（ADR-0022，服务端只对传音渠道下发）。同样必须拷进 manifest.Channel，
+		// 传音归因标记（ADR-0022，服务端只对开了传音归因的渠道下发）。同样必须拷进 manifest.Channel，
 		// 否则 adjust-tokens.json 缺 defaultTracker、appsflyer-preinstall.json 不生成，传音安装记成自然量。
 		AdjustDefaultTracker string `json:"adjustDefaultTracker"`
 		AfPreinstallName     string `json:"afPreinstallName"`

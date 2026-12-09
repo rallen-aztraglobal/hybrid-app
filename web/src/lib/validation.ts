@@ -47,11 +47,19 @@ export function validateAfOneLinkHost(raw: string): string | null {
   return AF_ONELINK_HOST_RE.test(v) ? null : '格式应为 xxx.onelink.me';
 }
 
-/** 传音商店（Palm Store）的 store.code（ADR-0022）：只有这个商店的渠道才有传音归因区块。 */
+/** 传音商店（Palm Store）的 store.code（ADR-0022）：这个商店的渠道默认开「传音归因」。 */
 export const TRANSSION_STORE_CODE = 'tr';
 
-/** 传音在 AppsFlyer 的预装名称（固定值，服务端按商店自动下发，前端只做展示）。 */
+/** 传音在 AppsFlyer 的预装名称（固定值，服务端对开了传音归因的渠道自动下发，前端只做展示）。 */
 export const TRANSSION_AF_PREINSTALL_NAME = 'shalltry_int';
+
+/**
+ * 渠道未显式配置「传音归因」时的默认规则（与服务端 model.DefaultTranssionAttribution 一致）：
+ * 应用商店为传音即开，其它商店 / 未选商店不开（ADR-0022 修订）。
+ */
+export function defaultTranssionAttribution(storeCode: string | null | undefined): boolean {
+  return storeCode === TRANSSION_STORE_CODE;
+}
 
 const ADJUST_TRACKER_RE = /^[A-Za-z0-9]{6,12}$/;
 

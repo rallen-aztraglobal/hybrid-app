@@ -152,11 +152,19 @@ type Channel struct {
 	// palcode 只能由 PalCode 字段提供，此处禁止出现。JSON 不带 omitempty，空串也显式带出。
 	ExtraQuery string `gorm:"column:extra_query;type:varchar(1024);not null;default:''" json:"extraQuery"`
 	// AdjustDefaultTracker：Adjust 默认跟踪链接（default tracker）的 token，运营在本渠道的 Adjust app 里
-	// 建好传音 tracker（网络 Transsion Holdings）后填入。**仅传音商店（store.code=tr）的渠道可填**
-	// （service 层校验，见 ADR-0022）：传音标记混进其它商店的包会把那些安装算到传音头上。
+	// 建好传音 tracker（网络 Transsion Holdings）后填入。**仅开启了传音归因的渠道可填**
+	// （service 层校验，见 ADR-0022 及其修订）：传音标记混进不该带的包会把那些安装算到传音头上。
 	// 沿 manifest → adjust-tokens.json → BuildConfig 下发，APK 在 initSdk 前 setDefaultTracker。
 	// 空串 = 不设置。JSON 不带 omitempty，空串也显式带出。
 	AdjustDefaultTracker string `gorm:"column:adjust_default_tracker;type:varchar(32);not null;default:''" json:"adjustDefaultTracker"`
+	// TranssionAttribution 该渠道是否打传音归因标记（AF 预装名 + Adjust 默认 tracker，ADR-0022 修订）。
+	// 三态指针，与 HMSEnabled 同理（渠道粒度是后加的，原判据是商店粒度，见 EffectiveTranssionAttribution）：
+	//   nil   = 未显式配置 → 回落默认规则（应用商店为传音即开）；
+	//   true  = 显式打开（非传音商店的包也可以，运营手动开）；
+	//   false = 显式关闭（即使是传音商店的包）。
+	// 指针保证 AutoMigrate 补列后存量行为 NULL，行为与加列前完全一致（不误关任何传音包）。
+	// JSON 不带 omitempty：null 也显式带出，前端据此区分「跟随默认」与「显式关闭」。
+	TranssionAttribution *bool `gorm:"column:transsion_attribution" json:"transsionAttribution"`
 
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 	UpdatedAt time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
@@ -196,9 +204,24 @@ const StoreCodeTranssion = "tr"
 const TranssionAFPreinstallName = "shalltry_int"
 
 // IsTranssionStore 该渠道是否属于传音商店（需已 Preload Store）。商店建渠道后不可改（会改包名），
-// 所以它是「是否打传音归因标记」的稳定判据。
+// 所以它是「传音归因默认开不开」的稳定判据（见 EffectiveTranssionAttribution）。
 func (c *Channel) IsTranssionStore() bool {
 	return c.Store != nil && c.Store.Code == StoreCodeTranssion
+}
+
+// DefaultTranssionAttribution 是「渠道没有显式配置传音归因时」的默认规则，与加渠道级开关之前的
+// 判据完全一致：应用商店为传音（tr）即开，其它商店 / 未选商店不开。
+func DefaultTranssionAttribution(storeCode string) bool {
+	return storeCode == StoreCodeTranssion
+}
+
+// EffectiveTranssionAttribution 返回该渠道最终是否打传音归因标记（需已 Preload Store）：
+// 显式配置优先，未配置则回落默认规则。这是 manifest 下发两项传音标记的唯一权威判据。
+func (c *Channel) EffectiveTranssionAttribution() bool {
+	if c.TranssionAttribution != nil {
+		return *c.TranssionAttribution
+	}
+	return c.IsTranssionStore()
 }
 
 // ChannelDomain 小渠道级域名覆盖（use_brand_domains=false 时生效）。

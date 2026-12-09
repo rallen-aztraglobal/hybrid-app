@@ -206,10 +206,16 @@ export interface Channel {
    */
   extraQuery?: string;
   /**
-   * Adjust 默认跟踪链接 token（ADR-0022）。**仅应用商店为「传音」（store.code=tr）的渠道可填**，
-   * 服务端校验；空/缺省 = 不设置。改动需重新打包才生效。
+   * Adjust 默认跟踪链接 token（ADR-0022）。**仅开了「传音归因」的渠道可填**，服务端校验；
+   * 空/缺省 = 不设置。改动需重新打包才生效。
    */
   adjustDefaultTracker?: string;
+  /**
+   * 是否打传音归因标记（AF 预装名 shalltry_int + Adjust 默认 tracker，ADR-0022 修订）。
+   * 三态：undefined = 未显式配置，按默认规则推断（应用商店为传音即开，见 defaultTranssionAttribution）；
+   * true/false = 该渠道显式指定，非传音商店的包也可以开，传音商店的包也可以关。改动需重新打包才生效。
+   */
+  transsionAttribution?: boolean;
 }
 
 /**
@@ -264,9 +270,14 @@ export interface ChannelInput {
   extraQuery?: string;
   /**
    * Adjust 默认跟踪链接 token（见 Channel.adjustDefaultTracker）。更新时 undefined = 不改，"" = 清空；
-   * 非传音商店的渠道表单总是提交 ""。
+   * 「传音归因」关着时表单总是提交 ""。
    */
   adjustDefaultTracker?: string;
+  /**
+   * 是否打传音归因标记（见 Channel.transsionAttribution）。表单总是提交显式布尔值；
+   * 更新时 undefined = 不改动。
+   */
+  transsionAttribution?: boolean;
 }
 
 /**
