@@ -48,7 +48,7 @@ func TestNormalizeChannelExtraQuery(t *testing.T) {
 		}
 	}
 	// 上架包不用 appSource，不受限制。
-	if got, err := normalizeListingExtraQuery("?appSource=x"); err != nil || got != "appSource=x" {
+	if got, err := normalizeListingExtraQuery("?appSource=x", nil); err != nil || got != "appSource=x" {
 		t.Errorf("上架包附加参数 appSource 应放行: %q, %v", got, err)
 	}
 }

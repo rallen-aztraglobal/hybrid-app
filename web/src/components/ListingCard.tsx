@@ -4,6 +4,7 @@
  */
 import type { Listing } from '@/lib/types';
 import { PLATFORM_META } from '@/lib/listingMeta';
+import { BRAND_META } from '@/lib/brands';
 import { cn } from '@/lib/cn';
 import { AppIcon } from './ui';
 import { EditIcon, TrashIcon } from './icons';
@@ -71,7 +72,8 @@ export function ListingCard({
             >
               {platformMeta.label}
             </span>
-            {listing.palCode && (
+            {/* WP 这类只做上架包的品牌 B 面不带 palcode（库里留着的旧值不下发），不展示免得误导。 */}
+            {listing.palCode && BRAND_META[listing.brandCode]?.supportsChannels !== false && (
               <span
                 className="inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md text-ink-2 bg-panel-2 border border-line mono"
                 title="继承自参考渠道包的 PAL_CODE"

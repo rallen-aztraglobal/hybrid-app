@@ -46,6 +46,11 @@
 - `listing_app`：`brand_id`（继承品牌域名）· `(platform,bundle_id)` 唯一 · `gate_enabled` 总开关 · `open_mode`（B 面打开方式：`internal` 内开=原生 WebView / `external` 外开=系统浏览器，默认 internal）· `af_dev_key/af_app_id` · `adjust_app_token/adjust_events`（复用 ADR-0013）· `use_brand_domains`。
 - `listing_domain`：B 面域名覆盖，`position` 0 主 / 1..n 备（`use_brand_domains=false` 时生效）；可带落地页路径（如 `https://www.bingoplus.com/gc/strategy-user`）。
 - B 面 URL = 生效主域名 URL + `palcode=<pal_code>` + `extra_query`（附加参数），纯域名补根路径 `/`、带路径不补，规则与渠道包一致（见 [01 §5.7](./01-architecture.md)）。
+- **只做上架包的品牌（WP，`brand.supports_channels=false`，ADR-0017）不带 palcode**（2026-12-09 定）：`pal_code` 可空、填了也不下发，`extra_query` 里禁写 `pid`。
+  代理与广告归因改由 App 判 B 后在链接上追加的两个参数决定：`af_id`（本次安装的 AppsFlyer ID）与 `af_campaign`（AppsFlyer 安装归因的 campaign）。
+  Wave Play 前端据此把用户当作该包的 App 用户注册，代理取 campaign 末尾 `_P{代理ID}`；注册、充值经 chain → ad-system 以 S2S 回传 AppsFlyer
+  （ad-system 按 AppsFlyer 安装回调里的 `app_id` 选该包的 APPSFLYER_APP 凭证）。客户端实现见 `listings/unitshift/README_GATE.md`（`feature/listing-tilefit` 分支）。
+  渠道品牌（ap/bp/gp）的上架包行为不变。
 - `listing_gate`：`countries / timezones / ip_allow_cidrs / ip_deny_cidrs`（一对一）。
 - `listing_gate_log`：判定流水 `ip/country/timezone/decision/reason`（排查用）。
 

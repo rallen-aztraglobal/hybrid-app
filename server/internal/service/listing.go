@@ -97,7 +97,7 @@ func (s *Service) EvaluateListingGate(ctx context.Context, req GateRequest) (*Ga
 
 	return &GateResponse{
 		Mode:     model.GateModeB,
-		URL:      buildListingBSideURL(domains[0], listing.PalCode, listing.ExtraQuery),
+		URL:      buildListingBSideURL(domains[0], listingPalCode(listing), listing.ExtraQuery, brandCarriesPalCode(listing.Brand)),
 		OpenMode: model.NormalizeOpenMode(listing.OpenMode),
 	}, nil
 }
@@ -179,7 +179,7 @@ type CreateListingInput struct {
 	Name           string
 	DisplayName    string
 	StoreURL       string
-	PalCode        string // 参考渠道包的 PAL_CODE，运营手填，必填、纯数字串（拼 B 面 /?palcode=）
+	PalCode        string // 参考渠道包的 PAL_CODE，运营手填、纯数字串（拼 B 面 /?palcode=）；渠道品牌必填，WP 这类只做上架包的品牌可空、也不下发
 	ExtraQuery     string // B 面链接自定义附加参数，选填，运营从 ? 开始手输（见 normalizeListingExtraQuery）
 	OpenMode       string // B 面打开方式：internal/external，空/非法归一化为 internal（见 model.NormalizeOpenMode）
 	AfDevKey       string
@@ -210,12 +210,12 @@ func (s *Service) CreateListing(ctx context.Context, in CreateListingInput) (*mo
 		return nil, errBadRequest(fmt.Sprintf("品牌 %q 不存在", in.BrandCode))
 	}
 
-	// 参考渠道包 PAL_CODE 必填、纯数字串（与渠道包表单同一口径）。
-	palCode, err := normalizeListingPalCode(in.PalCode)
+	// 参考渠道包 PAL_CODE：渠道品牌必填、纯数字串（与渠道包表单同一口径）；WP 这类不带 palcode 的品牌可留空。
+	palCode, err := normalizeListingPalCodeFor(in.PalCode, brand)
 	if err != nil {
 		return nil, err
 	}
-	extraQuery, err := normalizeListingExtraQuery(in.ExtraQuery)
+	extraQuery, err := normalizeListingExtraQuery(in.ExtraQuery, brand)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +266,7 @@ type UpdateListingInput struct {
 	DisplayName    *string
 	StoreURL       *string
 	Status         *string
-	PalCode        *string // 非 nil = 改参考渠道包 PAL_CODE；仍强制非空纯数字
+	PalCode        *string // 非 nil = 改参考渠道包 PAL_CODE；渠道品牌强制非空纯数字，WP 可空
 	ExtraQuery     *string // 非 nil = 改 B 面链接自定义附加参数；空串 = 清空
 	GateEnabled    *bool
 	OpenMode       *string // 非 nil = 改 B 面打开方式；空/非法归一化为 internal（见 model.NormalizeOpenMode）
@@ -287,12 +287,15 @@ func (s *Service) UpdateListing(ctx context.Context, id uint64, in UpdateListing
 	}
 
 	fields := map[string]any{}
+	// brand 是本次更新后的生效品牌：PAL_CODE 必填与否、附加参数禁不禁 pid 都按它判。
+	brand := l.Brand
 	if in.BrandCode != nil {
-		brand, err := s.repo.GetBrandByCode(ctx, *in.BrandCode)
+		b, err := s.repo.GetBrandByCode(ctx, *in.BrandCode)
 		if err != nil {
 			return nil, errBadRequest(fmt.Sprintf("品牌 %q 不存在", *in.BrandCode))
 		}
-		fields["brand_id"] = brand.ID
+		fields["brand_id"] = b.ID
+		brand = b
 	}
 	if in.Name != nil {
 		if strings.TrimSpace(*in.Name) == "" {
@@ -306,19 +309,32 @@ func (s *Service) UpdateListing(ctx context.Context, id uint64, in UpdateListing
 	if in.StoreURL != nil {
 		fields["store_url"] = strings.TrimSpace(*in.StoreURL)
 	}
+	palCode := l.PalCode
 	if in.PalCode != nil {
-		palCode, err := normalizeListingPalCode(*in.PalCode)
+		p, err := normalizeListingPalCodeFor(*in.PalCode, brand)
 		if err != nil {
 			return nil, err
 		}
-		fields["pal_code"] = palCode
+		fields["pal_code"] = p
+		palCode = p
 	}
+	// 从 WP 改回渠道品牌时 PAL_CODE 又变成必填：库里是空的就得这次一起填上。
+	if in.BrandCode != nil && brandCarriesPalCode(brand) && palCode == "" {
+		return nil, errBadRequest("参考渠道包 PAL_CODE 必填")
+	}
+	extraQuery := l.ExtraQuery
 	if in.ExtraQuery != nil {
-		extraQuery, err := normalizeListingExtraQuery(*in.ExtraQuery)
+		extraQuery = *in.ExtraQuery
+	}
+	// 附加参数没改但品牌改成了 WP，也要按新品牌复核一遍（库里的值可能带着 pid）。
+	if in.ExtraQuery != nil || in.BrandCode != nil {
+		normalized, err := normalizeListingExtraQuery(extraQuery, brand)
 		if err != nil {
 			return nil, err
 		}
-		fields["extra_query"] = extraQuery
+		if in.ExtraQuery != nil {
+			fields["extra_query"] = normalized
+		}
 	}
 	if in.OpenMode != nil {
 		fields["open_mode"] = model.NormalizeOpenMode(*in.OpenMode)
@@ -595,7 +611,7 @@ func (s *Service) RegisterListingDeviceToken(ctx context.Context, in RegisterLis
 		ListingID:     &lid,
 		BrandCode:     brandCode,
 		DeviceToken:   strings.TrimSpace(in.DeviceToken),
-		PalCode:       listing.PalCode, // 继承自参考渠道包，随 B 面 URL 传递（repo 已按 RefChannel 填充）
+		PalCode:       listingPalCode(listing), // 与 B 面 URL 同口径：WP 这类不带 palcode 的品牌记空
 		Platform:      platform,
 		LastGateMode:  gateMode,
 		LastGateAt:    &now,

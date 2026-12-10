@@ -85,6 +85,25 @@ export function validateExtraQuery(
 }
 
 /** 拼最终落地页链接预览，口径同后端 buildLandingURL / APK buildLoadUrl。 */
+/**
+ * 去掉 URL 自带 query 里名字在 names（小写）中的参数：按解码后的名字、大小写不敏感匹配，其余原样保留。
+ * 与后端 dropURLQueryParams 同口径 —— 只做上架包的品牌（WP）下发 B 面前剔除 palcode / pid。
+ */
+export function dropUrlQueryParams(url: string, names: string[]): string {
+  const hashAt = url.indexOf('#');
+  const fragment = hashAt >= 0 ? url.slice(hashAt) : '';
+  const beforeHash = hashAt >= 0 ? url.slice(0, hashAt) : url;
+  const queryAt = beforeHash.indexOf('?');
+  if (queryAt < 0) return url;
+  const query = beforeHash.slice(queryAt + 1);
+  const kept = query
+    .split('&')
+    .filter((seg) => seg && !names.includes(queryParamName(seg).toLowerCase()))
+    .join('&');
+  if (kept === query) return url;
+  return `${beforeHash.slice(0, queryAt)}${kept ? `?${kept}` : ''}${fragment}`;
+}
+
 export function previewLandingUrl(domain: string, palCode: string, extraQuery: string): string {
   const extra = splitExtraQuery(extraQuery).map((seg) => escapeQuerySegment(seg) ?? seg);
   const parts = [palCode ? `palcode=${encodeURIComponent(palCode)}` : '', ...extra].filter(Boolean);
