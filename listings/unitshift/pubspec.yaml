@@ -2,7 +2,7 @@ name: unitshift
 description: "UnitShift — type once, see every unit convert at the same time."
 publish_to: 'none'
 
-version: 1.0.0+2
+version: 1.0.0+3
 
 environment:
   sdk: ^3.12.2

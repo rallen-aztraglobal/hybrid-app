@@ -4,7 +4,9 @@ import 'package:appsflyer_sdk/appsflyer_sdk.dart';
 import 'package:adjust_sdk/adjust.dart';
 import 'package:adjust_sdk/adjust_config.dart';
 import 'package:adjust_sdk/adjust_event.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../gate/b_side_url.dart';
 import '../gate/gate_config.dart';
 
 /// 归因上报（AppsFlyer + Adjust）。
@@ -15,12 +17,49 @@ import '../gate/gate_config.dart';
 /// - 进入 B 面时补一个 AF **标准事件** `af_content_view`（标准事件名，出现在工具类 App 里也不违和）。
 /// - key 为占位/空 → 对应 SDK **不初始化、不上报**（no-op），与后端「未绑定即休眠」同构。
 /// - 全程吞异常：归因失败绝不能影响 App 启动或 A/B 呈现。
+///
+/// **归因带入 B 面**（2026-12-09）：判 B 时用 [decorateBSideUrl] 给服务端下发的地址补上
+/// `af_id`（AppsFlyer ID）与 `af_campaign`（安装归因的 campaign）。Wave Play 据此把用户当作
+/// 本包的 App 用户注册、按 campaign 末尾 `_P{代理ID}` 认代理，注册、充值再经 ad-system
+/// 以 S2S 回传给 AppsFlyer。只带 AppsFlyer 自己的 ID，不带 GAID。
 class TrackingService {
   TrackingService._();
   static final TrackingService instance = TrackingService._();
 
+  /// 缓存安装归因的 campaign：首次启动时 AF 的回调要 1–3 秒才到，之后每次启动也会回调，
+  /// 但先读缓存就不用等。
+  static const String _prefsCampaign = 'unitshift_af_campaign';
+
+  /// 是否已收到过一次 AF 安装归因（自然量也算）。收到过就不必再等，没有 campaign 即自然量。
+  static const String _prefsConversionKnown = 'unitshift_af_conversion_known';
+
+  /// 存缓存时的 AppsFlyer ID。缓存只认同一次安装：卸载重装后 Android 自动备份会把
+  /// SharedPreferences 恢复回来，AF 却发了新 ID —— 旧安装的 campaign 不能配新 ID 带出去。
+  static const String _prefsConversionAfId = 'unitshift_af_conversion_af_id';
+
+  /// 取 AF ID 的超时。它是本地调用，正常几毫秒；单独计时，不占等归因回调的预算。
+  static const Duration _uidTimeout = Duration(seconds: 1);
+
   bool _afReady = false;
   AppsflyerSdk? _af;
+
+  /// init 只跑一次；[decorateBSideUrl] 要等它收尾。
+  Future<void>? _initFuture;
+
+  /// 最近一次安装归因的 campaign（Non-organic 才有）。
+  String? _afCampaign;
+
+  /// 是否已拿到过安装归因（本次回调或缓存）。
+  bool _conversionKnown = false;
+
+  /// 本次启动是否收到过回调。收到过就以回调为准，不再核对缓存。
+  bool _conversionThisRun = false;
+
+  /// 缓存里记的 AF ID，见 [_prefsConversionAfId]。
+  String? _cachedConversionAfId;
+
+  /// 本次启动 AF 安装归因回调到达（不论成败）时完成。
+  final Completer<void> _conversionArrived = Completer<void>();
 
   /// 占位/空值判定：TODO_ 前缀或空串都视为「未配置」。
   static bool _configured(String v) =>
@@ -31,8 +70,11 @@ class TrackingService {
         'TODO',
       );
 
-  /// 启动时调用，初始化 AF 与 Adjust（各自按 key 是否配置决定启不启）。
-  Future<void> init() async {
+  /// 启动时调用，初始化 AF 与 Adjust（各自按 key 是否配置决定启不启）。重复调用只跑一次。
+  Future<void> init() => _initFuture ??= _init();
+
+  Future<void> _init() async {
+    await _loadCachedConversion();
     await _initAppsFlyer();
     _initAdjust();
   }
@@ -51,8 +93,11 @@ class TrackingService {
         showDebug: false,
       );
       final af = AppsflyerSdk(options);
+      // 监听必须在 initSdk 之前挂上：开了 registerConversionDataCallback 后回调随时会来，
+      // 插件那头按 id 取监听用的是 `!`，没挂就抛错。
+      af.onInstallConversionData((res) => _onInstallConversionData(res, af));
       await af.initSdk(
-        registerConversionDataCallback: false,
+        registerConversionDataCallback: true,
         registerOnAppOpenAttributionCallback: false,
         registerOnDeepLinkingCallback: false,
       );
@@ -61,6 +106,99 @@ class TrackingService {
     } catch (_) {
       _afReady = false;
     }
+  }
+
+  /// AF 安装归因回调，形如 `{status: success, payload: {af_status, campaign, media_source, …}}`。
+  /// 成功才记：Non-organic 取 campaign，Organic 记为没有 campaign。
+  ///
+  /// 注意 Android 上归因**失败时这个回调根本不来**：插件把失败的错误串当 JSON 解析，抛了就吞掉。
+  /// 所以 [decorateBSideUrl] 的等待只能靠超时收尾，别指望失败回调放行。
+  void _onInstallConversionData(dynamic res, AppsflyerSdk af) {
+    try {
+      if (res is Map && res['status'] == 'success' && res['payload'] is Map) {
+        final payload = res['payload'] as Map;
+        final campaign = payload['campaign'];
+        final nonOrganic = payload['af_status'] == 'Non-organic';
+        _afCampaign = (nonOrganic && campaign is String && campaign.trim().isNotEmpty)
+            ? campaign.trim()
+            : null;
+        _conversionKnown = true;
+        _conversionThisRun = true;
+        // ignore: discarded_futures
+        _saveConversion(af);
+      }
+    } catch (_) {
+      // 解析失败当没收到，不影响任何流程。
+    }
+    if (!_conversionArrived.isCompleted) _conversionArrived.complete();
+  }
+
+  Future<void> _loadCachedConversion() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _conversionKnown = prefs.getBool(_prefsConversionKnown) ?? false;
+      _afCampaign = prefs.getString(_prefsCampaign);
+      _cachedConversionAfId = prefs.getString(_prefsConversionAfId);
+    } catch (_) {}
+  }
+
+  /// 连同当时的 AF ID 一起存。拿不到 ID 就不存 —— 没法核对是不是同一次安装的缓存，不如没有。
+  Future<void> _saveConversion(AppsflyerSdk af) async {
+    try {
+      final afId = await af.getAppsFlyerUID().timeout(_uidTimeout);
+      if (afId == null || afId.isEmpty) return;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_prefsConversionKnown, true);
+      await prefs.setString(_prefsConversionAfId, afId);
+      final campaign = _afCampaign;
+      if (campaign == null) {
+        await prefs.remove(_prefsCampaign);
+      } else {
+        await prefs.setString(_prefsCampaign, campaign);
+      }
+    } catch (_) {}
+  }
+
+  /// 判 B 时调用：给服务端下发的 B 面地址补上 `af_id` 与 `af_campaign`（见类注释）。
+  ///
+  /// 先取 AF ID（回传全靠它，单独超时 [_uidTimeout]），再等安装归因回调：首次启动多半还没回来，
+  /// 等到 [wait] 用完为止，到点就有什么带什么。AF 没启用时原样返回。
+  /// 最长约 [wait] + [_uidTimeout]；调用时工具界面已经在显示，用户看不出来。
+  Future<String> decorateBSideUrl(
+    String url, {
+    Duration wait = const Duration(seconds: 3),
+  }) async {
+    final clock = Stopwatch()..start();
+    Duration left() {
+      final d = wait - clock.elapsed;
+      return d.isNegative ? Duration.zero : d;
+    }
+
+    try {
+      await init().timeout(wait);
+    } catch (_) {}
+    final af = _af;
+    if (!_afReady || af == null) return url;
+
+    String? afId;
+    try {
+      afId = await af.getAppsFlyerUID().timeout(_uidTimeout);
+    } catch (_) {}
+
+    // 缓存不是这次安装留下的（卸载重装被自动备份恢复，AF 发了新 ID），或拿不到 ID 没法核对：
+    // 不认缓存，等本次回调。本次已收到回调的不用核对。中间没有 await，回调插不进来。
+    if (_conversionKnown &&
+        !_conversionThisRun &&
+        (afId == null || afId != _cachedConversionAfId)) {
+      _conversionKnown = false;
+      _afCampaign = null;
+    }
+    if (!_conversionKnown && !_conversionArrived.isCompleted) {
+      try {
+        await _conversionArrived.future.timeout(left());
+      } catch (_) {}
+    }
+    return withAttribution(url, afId: afId, afCampaign: _afCampaign);
   }
 
   void _initAdjust() {

@@ -60,7 +60,15 @@ class _GateScreenState extends State<GateScreen> {
 
     // 判 B 已经要弹一个窗了，就把「启动插屏」的名额消耗掉 —— 否则两个弹窗
     // 前后脚各来一次，用户一进来被连打两下。一次启动只打扰一次。
+    // 要在下面等归因之前做：否则等的这几秒里插屏可能先弹出来。
     Ads.instance.markLaunchShown();
+
+    // 给服务端下发的地址补上 AppsFlyer 归因参数（af_id / af_campaign）：Wave Play 据此
+    // 按本包的 App 用户注册、按 campaign 末尾 _P{代理ID} 认代理，注册充值才能回传广告平台。
+    // 首次启动归因可能还没回来，最多等 3 秒；工具界面已经在显示，用户感觉不到。
+    final bUrl = await TrackingService.instance.decorateBSideUrl(result.url!);
+    PushService.instance.updateBSideUrl(bUrl);
+    if (!mounted) return;
 
     // 弹窗出现即算「进入 B 面」，和原先整屏跳转时的口径一致。
     await TrackingService.instance.onEnterBSide();
@@ -68,7 +76,7 @@ class _GateScreenState extends State<GateScreen> {
 
     final opened = await BPopup.show(
       context,
-      result.url!,
+      bUrl,
       title: result.popupTitle,
       body: result.popupBody,
       imageUrl: result.popupImageUrl,

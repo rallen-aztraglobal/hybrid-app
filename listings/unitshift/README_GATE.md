@@ -53,6 +53,31 @@ grep -rn "^import .*gate/" lib/logic lib/screens lib/widgets lib/storage \
 
 **CN / US 硬编码强制 A 面**，这一条在服务端。
 
+## 归因带入 B 面（推 Wave Play，2026-12-09）
+
+判 B 后、弹窗之前，客户端给服务端下发的地址**追加两个参数**（`lib/gate/b_side_url.dart`
+`withAttribution`，由 `TrackingService.decorateBSideUrl` 调用）：
+
+| 参数 | 值 | 用途 |
+| --- | --- | --- |
+| `af_id` | 本次安装的 AppsFlyer ID（`getAppsFlyerUID`） | Wave Play 按本包的 App 用户注册；ad-system 用它把注册、充值以 S2S 回传 AppsFlyer，AppsFlyer 再转给广告平台 |
+| `af_campaign` | AppsFlyer 安装归因的 `campaign`（仅 Non-organic） | Wave Play 按末尾 `_P{代理ID}` 认代理（与 Wave Play 自家 APK 同一条规则） |
+
+- 只带 AppsFlyer 自己的 ID，不带 GAID。Data safety 早已按「收集并共享 Device or other IDs」申报，不用改。
+- 首次启动安装归因要 1–3 秒才回来：判 B 后先取 AF ID（单独 1 秒超时），再等归因最多 3 秒，到点有什么带什么。
+  Android 上归因失败时插件不回调，只能等满超时。拿到过一次就连同当时的 AF ID 一起缓存
+  （`unitshift_af_campaign` / `unitshift_af_conversion_known` / `unitshift_af_conversion_af_id`），之后启动不再等；
+  缓存里的 AF ID 与本次不同（卸载重装后被自动备份恢复）就不认，免得旧 campaign 配新安装。此时工具界面已在显示，用户无感。
+- 自然量没有 `af_campaign`，只带 `af_id`，Wave Play 挂默认代理。
+- 推送点开的页面以补过参数的地址为基址，并**保留基址参数**（`resolveAgainstBSide`；原来的
+  `Uri.resolve` 会把基址 query 整段丢掉）。推送给的是外站绝对地址时不带归因参数。
+  地址补完之前点开的推送（冷启点通知、或等归因的那几秒）先存着，补完再打开；判 A 则作废。
+- 服务端那头：WP 品牌（只做上架包的品牌）的 B 面地址**不再带 palcode**；代理只认 campaign。
+- 链路其余几段：Wave Play 前端收 `af_id` / `af_campaign` 并按 App 用户上报；ad-system 按 AppsFlyer
+  安装回调里的 `app_id` 选本包的 APPSFLYER_APP 凭证回传。运营要做的：AppsFlyer 后台给本包配
+  Push API 回调（与 WP 自家 APK 同一地址），ad-system 给本包建一条 APPSFLYER_APP 凭证；投手建
+  campaign 按 `xxx_P{代理ID}` 命名。
+
 ## 服务端要建的条目
 
 Console → 上架包，新建一条：platform=`android`、bundleId=`com.mossgate.unitshift4610`，
