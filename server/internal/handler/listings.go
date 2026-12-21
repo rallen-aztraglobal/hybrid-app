@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"io"
 	"net/http"
 	"strconv"
 
@@ -515,4 +516,45 @@ func (h *Handler) SetListingAds(c echo.Context) error {
 		return fail(c, err)
 	}
 	return httpx.OK(c, map[string]any{"ok": true})
+}
+
+// ————————————————————————————————————————————————————————————
+// 广告素材上传
+// ————————————————————————————————————————————————————————————
+
+// listingAdImageMaxUpload 是请求体硬上限，比业务上限（3MB）略松一点，
+// 让服务端能回「图片不得超过 3MB」这句人话，而不是直接被 MaxBytesReader 掐成 413。
+const listingAdImageMaxUpload = 4 << 20
+
+// UploadListingAdImage godoc
+// @Summary  上传上架包广告素材（operator）
+// @Description 对象 key 含内容 sha256，每次上传都是新 URL、从不覆盖——换图必换 URL，绕开 CDN 与客户端磁盘缓存。
+// @Tags     listings
+// @Accept   multipart/form-data
+// @Produce  json
+// @Param    file  formData  file  true  "图片文件（png/jpeg/webp/gif，≤3MB）"
+// @Success  200   {object}  httpx.Envelope
+// @Security BearerAuth
+// @Router   /api/listings/ad-image [post]
+func (h *Handler) UploadListingAdImage(c echo.Context) error {
+	// 先限体积再读，别把超大原图整个读进内存再判超限。
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, listingAdImageMaxUpload)
+	fh, err := c.FormFile("file")
+	if err != nil {
+		return httpx.Fail(c, http.StatusBadRequest, "缺少 file 字段")
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return httpx.Fail(c, http.StatusBadRequest, "打开上传文件失败")
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return httpx.Fail(c, http.StatusBadRequest, "读取文件内容失败")
+	}
+	res, err := h.svc.UploadListingAdImage(c.Request().Context(), data)
+	if err != nil {
+		return fail(c, err)
+	}
+	return httpx.OK(c, res)
 }
