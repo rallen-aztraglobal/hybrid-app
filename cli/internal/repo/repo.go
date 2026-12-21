@@ -80,6 +80,12 @@ func (r *Repo) FlavorBootstrap(brand, flavor string) string {
 	return filepath.Join(r.FlavorAssetsDir(brand, flavor), "bootstrap.json")
 }
 
+// FlavorADIRegistration 返回某 flavor 的 Android 开发者验证（包名注册）文件路径。
+// 文件名是 Google 规定的，必须一字不差。
+func (r *Repo) FlavorADIRegistration(brand, flavor string) string {
+	return filepath.Join(r.FlavorAssetsDir(brand, flavor), "adi-registration.properties")
+}
+
 // LocalProperties 返回 local.properties 路径（keystore 配置所在，绝不上传）。
 func (r *Repo) LocalProperties() string {
 	return filepath.Join(r.Root, "local.properties")
@@ -118,4 +124,29 @@ func (r *Repo) AppGoogleServicesJSON() string {
 // 分发），但仍作为渲染产物不进 git（已加入根 .gitignore）；无渠道绑定 Adjust 时该文件不存在。
 func (r *Repo) AppAdjustTokensJSON() string {
 	return filepath.Join(r.Root, "app", "adjust-tokens.json")
+}
+
+// AppAppsFlyerOneLinkJSON 返回 app/appsflyer-onelink.json 路径。
+// 该文件由 CLI pull/build 渲染：{ "<applicationId>": { "oneLinkHost": "xxx.onelink.me" } }，
+// 供 app/build.gradle 按 applicationId 为变体生成 AppsFlyer OneLink 的 App Links intent-filter。
+// 作为渲染产物不进 git；无渠道配置 OneLink 时该文件不存在。
+func (r *Repo) AppAppsFlyerOneLinkJSON() string {
+	return filepath.Join(r.Root, "app", "appsflyer-onelink.json")
+}
+
+// AppAppsFlyerPreinstallJSON 返回 app/appsflyer-preinstall.json 路径（ADR-0022）。
+// 该文件由 CLI pull/build 渲染：{ "<applicationId>": { "preinstallName": "shalltry_int" } }，
+// 供 app/build.gradle 按 applicationId 给开了传音归因的变体合并 meta-data AF_PRE_INSTALL_NAME。
+// 作为渲染产物不进 git；没有开传音归因的渠道时该文件不存在。
+func (r *Repo) AppAppsFlyerPreinstallJSON() string {
+	return filepath.Join(r.Root, "app", "appsflyer-preinstall.json")
+}
+
+// AppHMSChannelsJSON 返回 app/hms-channels.json 路径。
+// 该文件由 CLI pull/build 渲染：{ "<applicationId>": true|false }，是「本次品牌全部渠道
+// 是否集成华为 HMS/OAID」的权威表，供 app/build.gradle 的旁路块按 applicationId 查表决定
+// 是否给该 flavor 注入 appsflyer-oaid / hms-ads-identifier 依赖。渲染产物，不进 git；
+// 文件缺失时 Gradle 回落到「品牌整体开 HMS 或 _hw 华为商店包」的默认规则。
+func (r *Repo) AppHMSChannelsJSON() string {
+	return filepath.Join(r.Root, "app", "hms-channels.json")
 }

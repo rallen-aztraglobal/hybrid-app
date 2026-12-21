@@ -1,5 +1,7 @@
 package com.hybrid.android.domain
 
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -82,6 +84,18 @@ class ProbeClassificationTest {
         assertEquals("arenaplus.ph", DomainProber.hostOf("https://arenaplus.ph"))
         assertEquals("arenaplus.ph", DomainProber.hostOf("arenaplus.ph"))
         assertEquals("a.example.com", DomainProber.hostOf("https://a.example.com/healthz"))
+    }
+
+    @Test
+    fun `带落地页的URL仍从站点根路径探测`() {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(503))
+            server.start()
+            val target = server.url("/gc/strategy-user?source=app#guide").toString()
+            assertEquals(ProbeError.HTTP_5XX, DomainProber("bp").probe(target, "/"))
+            val request = server.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals("/", request?.path)
+        }
     }
 
     @Test

@@ -66,13 +66,13 @@ class DomainResolver(
         Log.d(tag, "STEP1 候选域名(${selection.domains.size}): ${selection.domains}")
 
         // STEP2：主域名优先——先探主，命中即用；主挂才让备用并发 failover。
-        // 探测打根路径「/」（= WebView 实际加载的 domain/），不依赖 /healthz——
+        // 探测站点根路径「/」，加载时使用配置的完整 URL（可带落地页路径），不依赖 /healthz——
         // 内容域名是第三方站，不保证有 /healthz（如 baidu.com/healthz=404 会被误判不可用）。
         val hit = probePreferPrimary(selection.domains, "/")
         if (hit != null) {
-            val url = "$hit/?palcode=$palCode"
+            val url = buildLoadUrl(hit, palCode, selection.extraQuery)
             Log.d(tag, "STEP2 命中 $hit → 加载 $url")
-            return@withContext ResolveResult.Loadable(url, hit)
+            return@withContext ResolveResult.Loadable(url, domainOrigin(hit), selection.extraQuery)
         }
 
         // STEP3：清单耗尽 → 中立探针裁决 A / B。

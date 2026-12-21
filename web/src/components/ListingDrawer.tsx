@@ -21,8 +21,11 @@ import type {
 } from '@/lib/types';
 import { BRAND_META, BRAND_ORDER } from '@/lib/brands';
 import { FORCED_A_COUNTRIES, parseLines } from '@/lib/listingMeta';
-import { validateDomains } from '@/lib/validation';
+import { validateLandingDomains } from '@/lib/validation';
+import { dropUrlQueryParams, previewLandingUrl, validateExtraQuery } from '@/lib/landingUrl';
 import { useBrands, useListings, useSaveListing } from '@/hooks/queries';
+import { useAuthStore } from '@/store/authStore';
+import { PERM } from '@/lib/permissions';
 import { cn } from '@/lib/cn';
 import { Button, Select, SectionHeading, Switch } from './ui';
 import { CloseIcon, SaveCheckIcon } from './icons';
@@ -39,6 +42,7 @@ interface ListingFormState {
   name: string;
   displayName: string;
   palCode: string;
+  extraQuery: string;
   storeUrl: string;
   status: ListingStatus;
   openMode: ListingOpenMode;
@@ -79,6 +83,8 @@ export function ListingDrawer({
   const { data: listings } = useListings();
   const { data: brands } = useBrands();
   const save = useSaveListing();
+  const canEdit = useAuthStore((s) => s.hasPerm(PERM.LISTING_EDIT));
+  const canGate = useAuthStore((s) => s.hasPerm(PERM.LISTING_GATE));
 
   const editing = target && target !== 'new' ? target.id : null;
   const editListing = useMemo(
@@ -106,6 +112,7 @@ export function ListingDrawer({
         name: editListing.name,
         displayName: editListing.displayName,
         palCode: editListing.palCode ?? '',
+        extraQuery: editListing.extraQuery ? `?${editListing.extraQuery}` : '',
         storeUrl: editListing.storeUrl,
         status: editListing.status,
         openMode: editListing.openMode ?? 'internal',
@@ -144,14 +151,33 @@ export function ListingDrawer({
     }));
   }, [selectedBrand, form.brandCode]);
 
+  // 只做上架包的品牌（WP，supportsChannels=false）B 面不带 palcode、附加参数禁 pid：代理由 App 追加的
+  // af_campaign 末尾 _P{代理ID} 决定（2026-12-09 定，与后端 brandCarriesPalCode 同口径）。
+  const carriesPalCode =
+    (selectedBrand?.supportsChannels ?? BRAND_META[form.brandCode].supportsChannels) !== false;
+
+  // B 面链接预览：取生效域名里第一个启用的主域名（与后端 effectiveListingDomains 同口径），拼 palcode + 附加参数。
+  const bSidePreview = useMemo(() => {
+    const list = form.useBrandDomains ? inheritedDomains : form.domains;
+    const primary = [...list]
+      .sort((a, b) => a.position - b.position)
+      .find((d) => d.enabled && d.url.trim());
+    if (!primary) return null;
+    if (!carriesPalCode) {
+      // 与后端同口径：域名 URL 自带的 palcode / pid 下发时会被剔除（附加参数里的 pid 由校验拦下）。
+      return previewLandingUrl(dropUrlQueryParams(primary.url.trim(), ['palcode', 'pid']), '', form.extraQuery);
+    }
+    return previewLandingUrl(primary.url.trim(), form.palCode.trim(), form.extraQuery);
+  }, [form.useBrandDomains, inheritedDomains, form.domains, form.palCode, form.extraQuery, carriesPalCode]);
+
   const domainError = useMemo(() => {
     if (form.useBrandDomains) return null;
-    return validateDomains(form.domains)[0] ?? null;
+    return validateLandingDomains(form.domains)[0] ?? null;
   }, [form.useBrandDomains, form.domains]);
 
   async function submit() {
     setWarnMsg(null);
-    const errors = validate(form, !!editing);
+    const errors = validate(form, !!editing, carriesPalCode);
     if (errors.length > 0) {
       setErrorMsg(errors[0]);
       return;
@@ -170,6 +196,7 @@ export function ListingDrawer({
       name: form.name.trim(),
       displayName: form.displayName.trim(),
       palCode: form.palCode.trim(),
+      extraQuery: form.extraQuery.trim(),
       storeUrl: form.storeUrl.trim(),
       status: form.status,
       openMode: form.openMode,
@@ -281,14 +308,42 @@ export function ListingDrawer({
                 />
               </Field>
             </div>
-            <Field label="参考渠道包 PAL_CODE" required hint="手填参考渠道包的 palcode（纯数字），拼 B 面 /?palcode=">
+            <Field
+              label="参考渠道包 PAL_CODE"
+              required={carriesPalCode}
+              hint={
+                carriesPalCode
+                  ? '手填参考渠道包的 palcode（纯数字），拼 B 面 /?palcode='
+                  : '该品牌 B 面不带 palcode，可留空：代理按 AppsFlyer campaign 末尾 _P{代理ID}，由 App 追加 af_campaign'
+              }
+            >
               <input
                 className="field-input mono"
-                placeholder="如 1053259"
+                placeholder={carriesPalCode ? '如 1053259' : '留空'}
                 inputMode="numeric"
                 value={form.palCode}
                 onChange={(e) => set('palCode', e.target.value)}
               />
+            </Field>
+            <Field
+              label="B 面链接附加参数"
+              hint={
+                carriesPalCode
+                  ? '选填，从 ? 开始写，拼在 palcode 之后；保存即生效，无需重新上架'
+                  : '选填，从 ? 开始写，不能写 pid；保存即生效，无需重新上架'
+              }
+            >
+              <input
+                className="field-input mono"
+                placeholder="?channel=fb&lang=en"
+                value={form.extraQuery}
+                onChange={(e) => set('extraQuery', e.target.value)}
+              />
+              {bSidePreview && (
+                <div className="mt-1 text-[11.5px] text-muted break-all">
+                  B 面链接预览：<span className="mono text-ink-2">{bSidePreview}</span>
+                </div>
+              )}
             </Field>
             {editing && (
               <Field label="状态">
@@ -325,6 +380,9 @@ export function ListingDrawer({
             ) : (
               <>
                 <DomainEditor domains={form.domains} onChange={(next) => set('domains', next)} />
+                <div className="text-[11.5px] text-muted mb-2">
+                  支持带路径的 HTTPS URL，如 https://www.bingoplus.com/gc/strategy-user；B 面链接在该地址上拼 palcode 与附加参数。
+                </div>
                 {domainError && <div className="text-[12px] text-down mb-2">{domainError}</div>}
               </>
             )}
@@ -347,6 +405,7 @@ export function ListingDrawer({
             </Field>
             <ListingGateSection
               listingId={editing}
+              canGate={canGate}
               gateEnabled={form.gateEnabled}
               onGateEnabledChange={(v) => set('gateEnabled', v)}
               draft={{
@@ -415,10 +474,12 @@ export function ListingDrawer({
           </div>
           <div className="flex gap-[10px] flex-none">
             <Button onClick={onClose}>关闭</Button>
-            <Button variant="primary" onClick={submit} disabled={save.isPending}>
-              <SaveCheckIcon />
-              {save.isPending ? '保存中…' : editing ? '保存' : '创建并继续配置'}
-            </Button>
+            {canEdit && (
+              <Button variant="primary" onClick={submit} disabled={save.isPending}>
+                <SaveCheckIcon />
+                {save.isPending ? '保存中…' : editing ? '保存' : '创建并继续配置'}
+              </Button>
+            )}
           </div>
         </div>
       </aside>
@@ -434,6 +495,7 @@ function blankForm(platform: ListingPlatform): ListingFormState {
     name: '',
     displayName: '',
     palCode: '',
+    extraQuery: '',
     storeUrl: '',
     status: 'enabled',
     openMode: 'internal',
@@ -452,16 +514,30 @@ function blankForm(platform: ListingPlatform): ListingFormState {
   };
 }
 
+/** 不带 palcode 的品牌（WP）在 B 面附加参数里额外禁止的参数名，与后端 listingOnlyReservedParams 一致。 */
+const LISTING_ONLY_RESERVED_PARAMS: Record<string, string> = {
+  pid: '该品牌的代理只认 AppsFlyer campaign 末尾的 _P{代理ID}，B 面链接不带 pid',
+};
+
 /** 轻量表单校验：非空必填 + 域名格式（未继承时）+ 网关自洽（开启则国家白名单非空）。 */
-function validate(form: ListingFormState, editing: boolean): string[] {
+function validate(form: ListingFormState, editing: boolean, carriesPalCode: boolean): string[] {
   const errors: string[] = [];
   if (!form.name.trim()) errors.push('内部代号必填');
   if (!editing && !form.bundleId.trim()) errors.push('包名 Bundle ID 必填');
   const pal = form.palCode.trim();
-  if (!pal) errors.push('参考渠道包 PAL_CODE 必填');
-  else if (!/^\d+$/.test(pal)) errors.push('参考渠道包 PAL_CODE 应为纯数字串');
+  // 不带 palcode 的品牌（WP）可留空，填了也须纯数字（改回渠道品牌时还能用上），与后端 normalizeListingPalCodeFor 一致。
+  if (!pal) {
+    if (carriesPalCode) errors.push('参考渠道包 PAL_CODE 必填');
+  } else if (!/^\d+$/.test(pal)) errors.push('参考渠道包 PAL_CODE 应为纯数字串');
+  const extraError = validateExtraQuery(
+    form.extraQuery,
+    'B 面附加参数',
+    '参考渠道包 PAL_CODE',
+    carriesPalCode ? {} : LISTING_ONLY_RESERVED_PARAMS,
+  );
+  if (extraError) errors.push(extraError);
   if (!form.useBrandDomains) {
-    const de = validateDomains(form.domains);
+    const de = validateLandingDomains(form.domains);
     if (de.length) errors.push(de[0]);
   }
   if (form.gateEnabled && form.countries.filter((c) => c.trim()).length === 0) {

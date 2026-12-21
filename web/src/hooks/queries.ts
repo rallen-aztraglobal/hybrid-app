@@ -1,16 +1,40 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { brandApi, buildApi, channelApi, listingAdsApi, listingApi, listingCampaignApi, pushApi, storeApi } from '@/lib/api';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  brandApi,
+  buildApi,
+  channelApi,
+  deviceApi,
+  listingAdsApi,
+  listingApi,
+  listingCampaignApi,
+  permsApi,
+  popupApi,
+  pushApi,
+  rolesApi,
+  signingKeyApi,
+  storeApi,
+  usersApi,
+} from '@/lib/api';
+import { useAuthStore } from '@/store/authStore';
+import type { PushScheduleAction, PushSchedulePayload } from '@/lib/pushSchedule';
 import type {
+  AdminUserInput,
   BrandCode,
   BuildJobRequest,
   ChannelInput,
+  DeviceFilter,
   DomainEntry,
   ListingAds,
   ListingCampaignInput,
   ListingCampaignSendResult,
   ListingInput,
+  PopupInput,
+  PopupListFilter,
+  PopupPositionCode,
+  PopupStatsQuery,
   PushCampaignInput,
   PushSendResult,
+  RoleInput,
   StoreInput,
   StoreUpdateInput,
 } from '@/lib/types';
@@ -32,10 +56,33 @@ export const qk = {
   pushCampaign: (id: string) => ['push', 'campaigns', id] as const,
   pushAudience: (appIds: string[]) => ['push', 'audience', ...appIds.slice().sort()] as const,
   stores: ['stores'] as const,
+  signingKeys: ['signing-keys'] as const,
   listings: ['listings'] as const,
   listingGateLogs: (id: string) => ['listings', id, 'gateLogs'] as const,
   listingAds: (id: string) => ['listings', id, 'ads'] as const,
   listingCampaigns: ['push', 'listing-campaigns'] as const,
+  permsCatalog: ['perms', 'catalog'] as const,
+  popupPositions: ['popups', 'positions'] as const,
+  popups: (f: PopupListFilter) => ['popups', 'list', f.position ?? '', f.brand ?? '', f.status ?? '', f.keyword ?? ''] as const,
+  popup: (id: number) => ['popups', 'detail', id] as const,
+  popupStats: (q: PopupStatsQuery) =>
+    ['popups', 'stats', q.from ?? '', q.to ?? '', q.brand ?? '', q.appId ?? '', q.popupId ?? 0, q.position ?? ''] as const,
+  popupRuntime: (appId: string, country: string) => ['popups', 'runtime', appId, country] as const,
+  roles: ['roles'] as const,
+  users: ['users'] as const,
+  devices: (filter: DeviceFilter) =>
+    [
+      'devices',
+      (filter.applicationIds ?? []).join(','),
+      filter.device ?? '',
+      filter.packageName ?? '',
+      filter.from ?? '',
+      filter.to ?? '',
+      filter.activeFrom ?? '',
+      filter.activeTo ?? '',
+      filter.page,
+      filter.pageSize,
+    ] as const,
 };
 
 export function useBrands() {
@@ -67,6 +114,11 @@ export function useStores() {
   return useQuery({ queryKey: qk.stores, queryFn: storeApi.list });
 }
 
+/** 签名 key 清单（含默认项，id===''）。清单固定很短，长缓存即可。 */
+export function useSigningKeys() {
+  return useQuery({ queryKey: qk.signingKeys, queryFn: signingKeyApi.list, staleTime: 5 * 60_000 });
+}
+
 // ---------- mutations ----------
 
 export function useSaveChannel() {
@@ -74,9 +126,22 @@ export function useSaveChannel() {
   return useMutation({
     mutationFn: ({ id, input }: { id?: string; input: ChannelInput }) =>
       id ? channelApi.update(id, input) : channelApi.create(input),
-    onSuccess: () => {
+    // onSettled：图片上传失败时基本信息其实已落库，也要刷新列表。
+    onSettled: () => {
       void qc.invalidateQueries({ queryKey: qk.channels });
       void qc.invalidateQueries({ queryKey: qk.brands });
+    },
+  });
+}
+
+/** 卡片就地改「线上版本号」（只发这一个字段）；成功后失效渠道列表让各处展示同步。 */
+export function useSaveChannelLiveVersion() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, liveVersion }: { id: string; liveVersion: string }) =>
+      channelApi.updateLiveVersion(id, liveVersion),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.channels });
     },
   });
 }
@@ -98,6 +163,17 @@ export function useSaveBrandDomains(code: BrandCode) {
     mutationFn: (domains: DomainEntry[]) => brandApi.updateDomains(code, domains),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.brandDomains(code) });
+      void qc.invalidateQueries({ queryKey: qk.brands });
+    },
+  });
+}
+
+/** 保存品牌级 Adjust 短链 host（仅 bp 品牌在 UI 展示入口，见 BrandDomainsCard）。 */
+export function useUpdateBrandAdjust(code: BrandCode) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (adjustDeepLinkHost: string) => brandApi.updateAdjust(code, adjustDeepLinkHost),
+    onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.brands });
     },
   });
@@ -257,8 +333,8 @@ export function useListingGateLogs(id: string | null, enabled: boolean) {
 export function useSchedulePushCampaign() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, scheduledAt }: { id: string; scheduledAt: string }) =>
-      pushApi.scheduleCampaign(id, scheduledAt),
+    mutationFn: ({ id, payload }: { id: string; payload: PushSchedulePayload }) =>
+      pushApi.scheduleCampaign(id, payload),
     onSuccess: (campaign) => {
       void qc.invalidateQueries({ queryKey: ['push', 'campaigns'] });
       void qc.invalidateQueries({ queryKey: qk.pushCampaign(campaign.id) });
@@ -282,6 +358,29 @@ export function useCreateListingCampaign() {
     mutationFn: (input: ListingCampaignInput) => listingCampaignApi.createCampaign(input),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: qk.listingCampaigns });
+    },
+  });
+}
+
+/** 上架包活动设置定时 / 周期（仅 draft；到点同样只投 B 面设备）。 */
+export function useScheduleListingCampaign() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, payload }: { id: string; payload: PushSchedulePayload }) =>
+      listingCampaignApi.scheduleCampaign(id, payload),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.listingCampaigns });
+    },
+  });
+}
+
+/** 定时任务 暂停 / 恢复 / 取消（渠道与上架包共用端点），成功后两类列表都刷新。 */
+export function usePushScheduleAction() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, action }: { id: string; action: PushScheduleAction }) => pushApi.scheduleAction(id, action),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['push'] });
     },
   });
 }
@@ -317,6 +416,192 @@ export function useSaveListingAds() {
   });
 }
 
+// =========================================================================
+// RBAC：权限点清单 + 角色 + 用户（10-rbac.md）
+// =========================================================================
+
+/** 权限点清单（登录即可），渲染角色管理的勾选树；变化极少，长缓存。 */
+export function usePermsCatalog() {
+  return useQuery({ queryKey: qk.permsCatalog, queryFn: permsApi.catalog, staleTime: 5 * 60_000 });
+}
+
+/** 角色列表（需 role:manage，仅在角色管理分区渲染时才会被组件挂载触发请求）。 */
+export function useRoles() {
+  return useQuery({ queryKey: qk.roles, queryFn: rolesApi.list });
+}
+
+export function useSaveRole() {
+  const qc = useQueryClient();
+  const refreshMe = useAuthStore((s) => s.refreshMe);
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: string; input: RoleInput }) => (id ? rolesApi.update(id, input) : rolesApi.create(input)),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.roles });
+      // 编辑的可能正是当前登录用户所属的角色（权限即时收紧/放宽）：立即拉最新 perms 自愈
+      // 侧边栏/按钮显隐，不必等下一次 401 才被踢、或手动刷新页面。
+      void refreshMe();
+    },
+  });
+}
+
 export function useUploadAdImage() {
   return useMutation({ mutationFn: (file: File) => listingAdsApi.uploadImage(file) });
+}
+
+export function useDeleteRole() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => rolesApi.remove(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.roles });
+    },
+  });
+}
+
+/** 用户列表（需 user:manage）。 */
+export function useUsers() {
+  return useQuery({ queryKey: qk.users, queryFn: usersApi.list });
+}
+
+export function useCreateUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: AdminUserInput) => usersApi.create(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.users });
+      // 新用户挂到某角色下，该角色 userCount 变化。
+      void qc.invalidateQueries({ queryKey: qk.roles });
+    },
+  });
+}
+
+export function useUpdateUserRole() {
+  const qc = useQueryClient();
+  const refreshMe = useAuthStore((s) => s.refreshMe);
+  return useMutation({
+    mutationFn: ({ id, roleId }: { id: string; roleId: string }) => usersApi.updateRole(id, roleId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.users });
+      void qc.invalidateQueries({ queryKey: qk.roles });
+      // 可能改的正是当前登录用户自己的角色：立即拉最新 perms 自愈界面，不必等下一次 401。
+      void refreshMe();
+    },
+  });
+}
+
+export function useResetUserPassword() {
+  return useMutation({
+    mutationFn: ({ id, password }: { id: string; password: string }) => usersApi.resetPassword(id, password),
+  });
+}
+
+export function useDeleteUser() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => usersApi.remove(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qk.users });
+      void qc.invalidateQueries({ queryKey: qk.roles });
+    },
+  });
+}
+
+// =========================================================================
+// 设备管理（GET /api/devices）
+// =========================================================================
+
+/** 设备列表（分页 + 筛选）；keepPreviousData 让翻页时旧数据先留在屏幕上，不闪白。 */
+export function useDevices(filter: DeviceFilter) {
+  return useQuery({
+    queryKey: qk.devices(filter),
+    queryFn: () => deviceApi.listDevices(filter),
+    placeholderData: keepPreviousData,
+  });
+}
+
+// ---------- 弹窗管理（12-popup.md） ----------
+
+export function usePopupPositions() {
+  return useQuery({ queryKey: qk.popupPositions, queryFn: popupApi.listPositions });
+}
+
+export function useSetPopupPosition() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ code, enabled }: { code: PopupPositionCode; enabled: boolean }) =>
+      popupApi.setPositionEnabled(code, enabled),
+    onSuccess: () => {
+      // 位置开关会改变每个弹窗的 positionEnabled 回显，列表一并失效
+      void qc.invalidateQueries({ queryKey: ['popups'] });
+    },
+  });
+}
+
+export function usePopups(filter: PopupListFilter) {
+  return useQuery({ queryKey: qk.popups(filter), queryFn: () => popupApi.list(filter), placeholderData: keepPreviousData });
+}
+
+/** 全量弹窗（不带筛选）：位置开关条的计数、看板的弹窗名解析共用。 */
+export function useAllPopups() {
+  return usePopups({});
+}
+
+export function usePopupDetail(id: number | null) {
+  return useQuery({
+    queryKey: id ? qk.popup(id) : ['popups', 'detail', 'none'],
+    queryFn: () => popupApi.get(id!),
+    enabled: !!id,
+    staleTime: 0,
+    gcTime: 0, // 编辑抽屉每次打开都要拿最新详情，不复用旧缓存
+  });
+}
+
+export function useSavePopup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, input }: { id?: number; input: PopupInput }) =>
+      id ? popupApi.update(id, input) : popupApi.create(input),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['popups'] });
+    },
+  });
+}
+
+export function useSetPopupEnabled() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => popupApi.setEnabled(id, enabled),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['popups'] });
+    },
+  });
+}
+
+export function useDeletePopup() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => popupApi.remove(id),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['popups'] });
+    },
+  });
+}
+
+export function usePopupStats(q: PopupStatsQuery, enabled = true) {
+  return useQuery({
+    queryKey: qk.popupStats(q),
+    queryFn: () => popupApi.stats(q),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** 运行时预览：手动触发（appId 为空不请求）。 */
+export function usePopupRuntimePreview(appId: string, country: string, nonce: number) {
+  return useQuery({
+    queryKey: [...qk.popupRuntime(appId, country), nonce],
+    queryFn: () => popupApi.runtimePreview(appId, country || undefined),
+    enabled: !!appId && nonce > 0,
+    staleTime: 0,
+  });
 }

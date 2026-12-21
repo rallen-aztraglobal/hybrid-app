@@ -86,8 +86,13 @@ open class DomainProber(
      * 即便不在也至少显示站点自己的页面）。反劫持仍靠证书校验兜底：证书不覆盖目标域名 → HIJACK，绝不放行到别人的服务器。
      */
     open fun probe(domain: String, probePath: String): ProbeError {
-        val url = domain.trimEnd('/') + ensureLeadingSlash(probePath)
         return try {
+            // 探测路径从站点根目录解析，不接在渠道落地页路径、query 或 fragment 后。
+            val url = domain.toHttpUrl().newBuilder()
+                .encodedPath(ensureLeadingSlash(probePath))
+                .query(null)
+                .fragment(null)
+                .build()
             val req = Request.Builder().url(url).get().build()
             probeClient.newCall(req).execute().use { resp ->
                 val code = resp.code

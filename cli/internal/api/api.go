@@ -171,7 +171,14 @@ type serverManifest struct {
 	Brand         string   `json:"brand"`
 	BrandDomains  []string `json:"brandDomains"`
 	ConfigBaseURL string   `json:"configBaseUrl"`
-	Channels      []struct {
+	// AdjustDeepLinkHost 品牌级 Adjust 深度链接域名（ADR-0018「BP 原始事件」旁支）。
+	// 老后端不下发时为空串，CLI 侧零值即可，不报错。
+	AdjustDeepLinkHost string `json:"adjustDeepLinkHost"`
+	// HMSEnabled 品牌整体是否集成华为 HMS/OAID（bp=true）。此前适配层漏读了它与渠道级
+	// hmsEnabled，导致 renderHMSChannels 对 bp 非 _hw 渠道一律按 false 写入 hms-channels.json，
+	// Gradle 按该覆盖值跳过 OAID 依赖——BP 包在华为设备上因此丢广告标识。补于 2026-09-11。
+	HMSEnabled bool `json:"hmsEnabled"`
+	Channels   []struct {
 		FlavorName       string   `json:"flavorName"`
 		ApplicationID    string   `json:"applicationId"`
 		PalCode          string   `json:"palCode"`
@@ -182,6 +189,25 @@ type serverManifest struct {
 		// 否则 renderAdjustTokens 拿不到 token → 误判「无渠道绑定」跳过 adjust-tokens.json。
 		AdjustAppToken string            `json:"adjustAppToken"`
 		AdjustEvents   map[string]string `json:"adjustEvents"`
+		// SigningKey 签名 key ID（ADR-0016）：空=默认 key，非空则 runner 打包后按此 ID
+		// 用 apksigner 重签。同样必须拷进 manifest.Channel，否则 runner 侧永远读到空值，
+		// 商店渠道会被当默认签名投递（严重问题：同包名双证书，商店拒收或用户无法覆盖升级）。
+		SigningKey string `json:"signingKey"`
+		// AdjustBpRawEvents 渠道级「BP 原始事件」开关（ADR-0018）。同样必须拷进
+		// manifest.Channel，否则 renderAdjustTokens 永远按 false 处理，Console 开了也不生效。
+		AdjustBpRawEvents bool `json:"adjustBpRawEvents"`
+		// AfOneLinkHost 渠道级 AppsFlyer OneLink 子域名。同样必须拷进 manifest.Channel，
+		// 否则 renderOneLink 永远拿不到 host → 跳过 appsflyer-onelink.json，OneLink 拉活不生效。
+		AfOneLinkHost string `json:"afOneLinkHost"`
+		// ExtraQuery 渠道落地页附加参数。必须拷进 manifest.Channel，否则 bootstrap.json 兜底不带参数。
+		ExtraQuery string `json:"extraQuery"`
+		// 传音归因标记（ADR-0022，服务端只对开了传音归因的渠道下发）。同样必须拷进 manifest.Channel，
+		// 否则 adjust-tokens.json 缺 defaultTracker、appsflyer-preinstall.json 不生成，传音安装记成自然量。
+		AdjustDefaultTracker string `json:"adjustDefaultTracker"`
+		AfPreinstallName     string `json:"afPreinstallName"`
+		// HMSEnabled 渠道级 HMS 开关，后端已解析成有效值；指针保留「老后端未下发」的 nil 语义，
+		// 由 manifest.Channel.EffectiveHMS 回落默认规则（见上方 HMSEnabled 注释的由来）。
+		HMSEnabled *bool `json:"hmsEnabled"`
 	} `json:"channels"`
 }
 
@@ -197,21 +223,31 @@ func (c *Client) Manifest(ctx context.Context, brand string) (*manifest.Manifest
 		sm.Brand = brand
 	}
 	m := &manifest.Manifest{
-		Brand:        sm.Brand,
-		ConfigURL:    sm.ConfigBaseURL,
-		BrandDomains: sm.BrandDomains,
+		Brand:              sm.Brand,
+		ConfigURL:          sm.ConfigBaseURL,
+		BrandDomains:       sm.BrandDomains,
+		AdjustDeepLinkHost: sm.AdjustDeepLinkHost,
+		HMSEnabled:         sm.HMSEnabled,
 	}
 	for _, ch := range sm.Channels {
 		m.Channels = append(m.Channels, manifest.Channel{
-			Flavor:          ch.FlavorName,
-			ApplicationId:   ch.ApplicationID,
-			PalCode:         ch.PalCode,
-			AppName:         ch.AppName,
-			UseBrandDomains: false, // 后端已给出合并后的 effectiveDomains
-			Domains:         ch.EffectiveDomains,
-			ResZipURL:       ch.ResZipURL,
-			AdjustAppToken:  ch.AdjustAppToken,
-			AdjustEvents:    ch.AdjustEvents,
+			Flavor:            ch.FlavorName,
+			ApplicationId:     ch.ApplicationID,
+			PalCode:           ch.PalCode,
+			AppName:           ch.AppName,
+			UseBrandDomains:   false, // 后端已给出合并后的 effectiveDomains
+			Domains:           ch.EffectiveDomains,
+			ResZipURL:         ch.ResZipURL,
+			AdjustAppToken:    ch.AdjustAppToken,
+			AdjustEvents:      ch.AdjustEvents,
+			SigningKey:        ch.SigningKey,
+			AdjustBpRawEvents: ch.AdjustBpRawEvents,
+			AfOneLinkHost:     ch.AfOneLinkHost,
+			ExtraQuery:        ch.ExtraQuery,
+			HMSEnabled:        ch.HMSEnabled,
+
+			AdjustDefaultTracker: ch.AdjustDefaultTracker,
+			AfPreinstallName:     ch.AfPreinstallName,
 		})
 	}
 	return m, nil

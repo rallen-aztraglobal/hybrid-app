@@ -1,14 +1,18 @@
 /**
  * 渠道管理页 —— 复刻原型「渠道管理」视图：
  * 3 大渠道 Tab + 状态筛选 chip + 同步状态 + 新增渠道 + 渠道卡片网格。
- * 顶栏全局搜索（uiStore.search）联动过滤 flavor/包名/PAL_CODE/应用名。
+ * 顶栏全局搜索（uiStore.search）联动过滤 flavor/包名/PAL_CODE/应用名/线上版本号。
  */
 import { useMemo, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { qk, useArchiveChannel, useBrands, useChannels } from '@/hooks/queries';
+import { qk, useArchiveChannel, useChannels } from '@/hooks/queries';
+import { useScopedBrands } from '@/hooks/useScopedBrands';
 import { useUiStore } from '@/store/uiStore';
+import { useAuthStore } from '@/store/authStore';
+import { PERM } from '@/lib/permissions';
 import { BRAND_META } from '@/lib/brands';
 import type { Channel, ChannelStatus } from '@/lib/types';
+import { friendlyNotFoundMessage } from '@/lib/api';
 import { BrandTabs } from '@/components/BrandTabs';
 import { ChannelCard } from '@/components/ChannelCard';
 import { ChannelDrawer } from '@/components/ChannelDrawer';
@@ -41,10 +45,11 @@ const FILTERS: { key: Filter; label: string }[] = [
 ];
 
 export function ChannelsPage() {
-  const { data: brands } = useBrands();
+  const { brands, brand } = useScopedBrands();
   const { data: channels, isLoading, isFetching } = useChannels();
   const archive = useArchiveChannel();
   const qc = useQueryClient();
+  const canCreate = useAuthStore((s) => s.hasPerm(PERM.CHANNEL_CREATE));
 
   const currentBrand = useUiStore((s) => s.currentBrand);
   const setCurrentBrand = useUiStore((s) => s.setCurrentBrand);
@@ -54,8 +59,6 @@ export function ChannelsPage() {
 
   // 本页本地筛选态（启用/停用），不污染全局 store
   const [activeFilter, setFilter] = useState<Filter>('all');
-
-  const brand = (brands ?? []).find((b) => b.code === currentBrand);
 
   const visible = useMemo(() => {
     let list = (channels ?? []).filter(
@@ -68,7 +71,7 @@ export function ChannelsPage() {
     const q = search.trim().toLowerCase();
     if (q) {
       list = list.filter((c) =>
-        [c.flavorName, c.applicationId, c.palCode, c.appName].some((f) =>
+        [c.flavorName, c.applicationId, c.palCode, c.appName, c.liveVersion ?? ''].some((f) =>
           f.toLowerCase().includes(q),
         ),
       );
@@ -81,6 +84,16 @@ export function ChannelsPage() {
     () => visible.map((c) => c.latestApkUrl).filter((u): u is string => !!u),
     [visible],
   );
+
+  function handleArchive(c: Channel) {
+    archive.mutate(c.id, {
+      onError: (err) => {
+        // 越界渠道后端故意返回 404（10-rbac.md「数据权限」）：不能照搬「不存在」类文案，
+        // 更常见的原因是角色数据范围被收紧了，而不是数据真的被删。
+        alert(friendlyNotFoundMessage(err, '归档失败'));
+      },
+    });
+  }
 
   return (
     <section>
@@ -120,15 +133,24 @@ export function ChannelsPage() {
             <RefreshIcon />
             {isFetching ? '刷新中…' : '刷新'}
           </Button>
-          <Button variant="primary" onClick={openCreate}>
-            <PlusIcon />
-            新增渠道
-          </Button>
+          {canCreate && (
+            <Button variant="primary" onClick={openCreate}>
+              <PlusIcon />
+              新增渠道
+            </Button>
+          )}
         </div>
       </div>
 
       {isLoading ? (
         <GridSkeleton />
+      ) : brands && brands.length === 0 ? (
+        // 数据范围为空的角色（10-rbac.md）：直说原因，别留一片白板让人以为是坏了。
+        <div className="text-center text-muted py-[60px]">
+          你的角色没有被授予任何品牌数据范围，看不到渠道包。
+          <br />
+          请让管理员在「角色管理 → 编辑角色 → 数据范围」里配置品牌/渠道范围。
+        </div>
       ) : visible.length === 0 ? (
         <div className="text-center text-muted py-[60px]">
           {search.trim() ? '没有匹配搜索的渠道' : '该筛选下暂无渠道'}
@@ -145,7 +167,7 @@ export function ChannelsPage() {
                 channel={c}
                 brand={brand}
                 onEdit={() => openEdit(c.id)}
-                onArchive={() => archive.mutate(c.id)}
+                onArchive={() => handleArchive(c)}
               />
             ))}
         </div>

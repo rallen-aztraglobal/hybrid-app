@@ -17,3 +17,12 @@
 | [0011](./0011-first-deploy-seed.md) | 首次部署初始化：烧录 res + 首启自动注册（否决 init.sql） | 已采纳 |
 | [0012](./0012-push-fcm.md) | Firebase 推送（FCM）集成与按品牌项目拆分 | 已采纳 |
 | [0013](./0013-adjust-attribution.md) | Adjust 归因：按 flavor 绑定即启用、未绑定则休眠 | 提议 |
+| [0014](./0014-listing-ab-gate.md) | 上架包 AB 面网关：服务端按 IP 国家+时区判定、fail-closed | 已采纳 |
+| [0015](./0015-device-registry.md) | 设备登记：安装 UUID 唯一键、受众哈希导出时算不落库 | 已采纳 |
+| [0016](./0016-multi-signing-key.md) | 多签名 key：Console 只存 ID、构建机打包后按渠道 apksigner 重签、fail-closed | 已采纳 |
+| [0017](./0017-listing-only-brand.md) | 品牌分两条产线：渠道 APK 品牌 vs 只做上架包的品牌（wp），后端 fail-closed | 已采纳 |
+| [0018](./0018-adjust-bp-raw-events.md) | Adjust「BP 原始事件」模式：按渠道编译期开关切换事件逻辑分支、H5 scheme 三入口统一上报 | 已采纳 |
+| [0019](./0019-popup-module.md) | 马甲包弹窗：后台只管开关与素材、频控写死客户端、埋点入库即按天聚合 | 提议 |
+| [0020](./0020-per-package-deeplink-scheme.md) | deeplink scheme 按包区分：scheme = applicationId，品牌级 scheme 仅兼容保留 | 已采纳 |
+| [0021](./0021-appsflyer-onelink-app-links.md) | AppsFlyer OneLink 拉活：渠道级 OneLink 子域名，按变体生成 App Links | 已采纳 |
+| [0022](./0022-transsion-store-attribution.md) | 传音商店渠道包归因标记：按商店自动打 AF 预装名，渠道级填 Adjust 默认 tracker | 已采纳（2026-12-09 修订：渠道级开关，非传音商店也可开） |

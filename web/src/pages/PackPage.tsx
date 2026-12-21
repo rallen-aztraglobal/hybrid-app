@@ -7,14 +7,17 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useBrands, useChannels, useSubmitBuildJob } from '@/hooks/queries';
+import { useChannels, useSigningKeys, useSubmitBuildJob } from '@/hooks/queries';
+import { useScopedBrands } from '@/hooks/useScopedBrands';
 import { useBuildLogStream } from '@/hooks/useBuildLogStream';
 import { useUiStore } from '@/store/uiStore';
+import { useAuthStore } from '@/store/authStore';
+import { PERM } from '@/lib/permissions';
 import { iconInitials } from '@/lib/brands';
-import { defaultJobName, validateVersionName } from '@/lib/validation';
+import { defaultJobName, validateAdiRegistration, validateVersionName } from '@/lib/validation';
 import type { Channel } from '@/lib/types';
 import { BrandTabs } from '@/components/BrandTabs';
-import { AppIcon, Button, SectionHeading, Switch } from '@/components/ui';
+import { AppIcon, Button, SectionHeading, SigningKeyBadge, Switch } from '@/components/ui';
 import { PlayIcon } from '@/components/icons';
 import { cn } from '@/lib/cn';
 
@@ -22,15 +25,16 @@ const DEFAULT_VERSION = '1.0.0';
 
 export function PackPage() {
   const navigate = useNavigate();
-  const { data: brands } = useBrands();
+  const { brands, brand } = useScopedBrands();
   const { data: channels } = useChannels();
+  const { data: signingKeys } = useSigningKeys();
   const submit = useSubmitBuildJob();
   const log = useBuildLogStream();
+  const canSubmit = useAuthStore((s) => s.hasPerm(PERM.BUILD_SUBMIT));
 
   const currentBrand = useUiStore((s) => s.currentBrand);
   const setCurrentBrand = useUiStore((s) => s.setCurrentBrand);
 
-  const brand = (brands ?? []).find((b) => b.code === currentBrand);
   const list = useMemo<Channel[]>(
     () => (channels ?? []).filter((c) => c.brandCode === currentBrand && c.status !== 'archived'),
     [channels, currentBrand],
@@ -42,9 +46,12 @@ export function PackPage() {
   // 任务名：用户改过就别再被默认值覆盖。
   const [jobName, setJobName] = useState('');
   const [jobNameTouched, setJobNameTouched] = useState(false);
+  // Android 开发者验证（包名注册）标识：选填，填了才往产物里放 adi-registration.properties。
+  const [adiRegistration, setAdiRegistration] = useState('');
   const [submitErr, setSubmitErr] = useState<string | null>(null);
 
   const versionErr = validateVersionName(versionName);
+  const adiErr = validateAdiRegistration(adiRegistration);
   const computedDefaultName = defaultJobName(currentBrand, versionErr ? DEFAULT_VERSION : versionName);
 
   // 切品牌：清空选择 + 重置日志，任务名回到默认。
@@ -75,7 +82,7 @@ export function PackPage() {
   }
 
   const selected = list.filter((c) => picked.has(c.id));
-  const canRun = selected.length > 0 && !versionErr && !submit.isPending && !log.streaming;
+  const canRun = canSubmit && selected.length > 0 && !versionErr && !adiErr && !submit.isPending && !log.streaming;
 
   async function run() {
     setSubmitErr(null);
@@ -87,6 +94,10 @@ export function PackPage() {
       setSubmitErr(versionErr);
       return;
     }
+    if (adiErr) {
+      setSubmitErr(adiErr);
+      return;
+    }
     log.reset();
     try {
       const job = await submit.mutateAsync({
@@ -95,6 +106,7 @@ export function PackPage() {
         versionName: versionName.trim(),
         jobName: jobName.trim() || undefined,
         testEvents,
+        adiRegistration: adiRegistration.trim() || undefined,
       });
       // 任务已入队，开始拉日志流。
       log.start(job.id);
@@ -155,8 +167,20 @@ export function PackPage() {
                     radius={9}
                   />
                   <span className="min-w-0">
-                    <span className="block text-[13.5px] font-semibold truncate">{c.appName}</span>
-                    <span className="block text-[11px] text-muted font-mono">{c.flavorName}</span>
+                    <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
+                      <span className="truncate">{c.appName}</span>
+                      {/* 非默认签名 key：提醒运营这个包会用非默认证书重签，避免商店拒收/无法覆盖安装 */}
+                      <SigningKeyBadge signingKey={c.signingKey} keys={signingKeys} />
+                    </span>
+                    <span className="block text-[11px] text-muted font-mono truncate">
+                      {c.flavorName}
+                      {/* 线上版本号（人工备忘）：选包打新版时顺手看到上次上线到哪了 */}
+                      {c.liveVersion && (
+                        <span className="ml-1.5 text-ink-2" title="线上版本号（人工备忘）">
+                          · 线上 {c.liveVersion}
+                        </span>
+                      )}
+                    </span>
                   </span>
                   {c.status === 'disabled' && (
                     <span className="ml-auto text-[10px] text-[#64748b] bg-[#f1f5f9] px-2 py-0.5 rounded-full">
@@ -223,8 +247,32 @@ export function PackPage() {
               <Switch checked={testEvents} onChange={setTestEvents} />
               <div>
                 <div className="text-[13px] font-semibold">测试事件</div>
-                <div className="text-[11.5px] text-muted">首次安装一次性发送全部 AppsFlyer + Adjust 事件（Adjust 走 Sandbox，见测试控制台；仅对已绑定 Adjust 的渠道生效）</div>
+                <div className="text-[11.5px] text-muted">首次安装一次性发送全部 AppsFlyer + Adjust 事件（Adjust 走 Sandbox，见测试控制台；仅对已绑定 Adjust 的渠道生效），并在 App 内弹出调试提示；关闭时不弹</div>
               </div>
+            </div>
+
+            {/* Android 开发者验证（包名注册） */}
+            <div className="mb-[13px]">
+              <label className="block text-[12.5px] font-semibold text-ink-2 mb-[6px]">
+                开发者验证标识{' '}
+                <span className="font-normal text-muted text-[11.5px]">选填 · Google 包名注册用</span>
+              </label>
+              <input
+                className="field-input mono"
+                value={adiRegistration}
+                placeholder="如 C7V2CUSU2IP4YAAAAAAAAAAAAA"
+                spellCheck={false}
+                autoComplete="off"
+                onChange={(e) => setAdiRegistration(e.target.value)}
+              />
+              {adiErr ? (
+                <div className="mt-1 text-[12px] text-down">{adiErr}</div>
+              ) : (
+                <div className="mt-1 text-[11.5px] text-muted">
+                  填了才会在所选渠道的包里放入 assets/adi-registration.properties；把产物上传到 Google
+                  控制台完成包名注册。留空 = 正常包。证书指纹须与该渠道的签名 key 一致。
+                </div>
+              )}
             </div>
 
             <div className="mb-[13px]">
@@ -232,10 +280,14 @@ export function PackPage() {
               <input className="field-input" value="Release" readOnly tabIndex={-1} />
             </div>
 
-            <Button variant="primary" className="w-full justify-center mt-1" disabled={!canRun} onClick={run}>
-              <PlayIcon />
-              {submit.isPending ? '提交中…' : log.streaming ? '打包中…' : `开始打包 (${picked.size})`}
-            </Button>
+            {canSubmit ? (
+              <Button variant="primary" className="w-full justify-center mt-1" disabled={!canRun} onClick={run}>
+                <PlayIcon />
+                {submit.isPending ? '提交中…' : log.streaming ? '打包中…' : `开始打包 (${picked.size})`}
+              </Button>
+            ) : (
+              <div className="mt-1 text-center text-[12px] text-muted py-2">当前账号无打包权限（build:submit）</div>
+            )}
             {submitErr && <div className="mt-2 text-[12px] text-down">{submitErr}</div>}
           </div>
 

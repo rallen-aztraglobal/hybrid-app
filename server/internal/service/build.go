@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hybrid-app/server/internal/auth"
 	"github.com/hybrid-app/server/internal/model"
 	"github.com/hybrid-app/server/internal/repo"
 )
@@ -18,6 +19,11 @@ var versionNameRe = regexp.MustCompile(`^\d+\.\d+\.\d+$`)
 // validVersionName 返回 versionName 是否形如 X.Y.Z。
 func validVersionName(v string) bool { return versionNameRe.MatchString(v) }
 
+// adiRegistrationRe 校验 Android 开发者验证（包名注册）标识：Google 控制台给的是一段不透明 token
+// （如 C7V2CUSU2IP4YAAAAAAAAAAAAA）。它会被原样写进 APK 的 assets 文件，故只放行单行的
+// 字母数字与 _ - =，挡掉空白/换行/路径字符；长度与 DB 列 varchar(128) 对齐。
+var adiRegistrationRe = regexp.MustCompile(`^[A-Za-z0-9_=-]{1,128}$`)
+
 // CreateBuildJobInput 是 POST /api/build/jobs 入参（Web「打包中心」触发）。
 type CreateBuildJobInput struct {
 	Brand       string   `json:"brand" validate:"required"`
@@ -25,6 +31,8 @@ type CreateBuildJobInput struct {
 	VersionName string   `json:"versionName" validate:"required"`
 	TestEvents  bool     `json:"testEvents"`
 	Name        string   `json:"name"` // 可空，默认 <brand>-<versionName>-<YYYYMMDD-HHmm>
+	// ADIRegistration 可空：Android 开发者验证（包名注册）标识，见 model.BuildRecord.ADIRegistration。
+	ADIRegistration string `json:"adiRegistration"`
 }
 
 // defaultJobName 生成默认任务名 <brand>-<versionName>-<YYYYMMDD-HHmm>（ADR-0008）。
@@ -34,10 +42,14 @@ func defaultJobName(brand, versionName string, t time.Time) string {
 
 // CreateBuildJob 校验并入队一条构建任务（状态 queued），等待构建机领取。
 // 校验：versionName X.Y.Z、品牌存在、flavors 非空且均属于该品牌的 enabled 渠道。
-func (s *Service) CreateBuildJob(ctx context.Context, in CreateBuildJobInput) (*model.BuildRecord, error) {
+//
+// scope 是调用者的数据范围（数据权限强制点：brand 必须在范围内，且 flavors 全部在范围内，
+// 有一个越界就整单拒绝，见 docs/admin/10-rbac.md）。runner 恒 auth.FullScope()。
+func (s *Service) CreateBuildJob(ctx context.Context, scope auth.Scope, in CreateBuildJobInput) (*model.BuildRecord, error) {
 	in.Brand = strings.TrimSpace(in.Brand)
 	in.VersionName = strings.TrimSpace(in.VersionName)
 	in.Name = strings.TrimSpace(in.Name)
+	in.ADIRegistration = strings.TrimSpace(in.ADIRegistration)
 
 	if in.Brand == "" || len(in.Flavors) == 0 || in.VersionName == "" {
 		return nil, errBadRequest("brand / flavors / versionName 必填")
@@ -45,9 +57,15 @@ func (s *Service) CreateBuildJob(ctx context.Context, in CreateBuildJobInput) (*
 	if !validVersionName(in.VersionName) {
 		return nil, errBadRequest(fmt.Sprintf("versionName %q 非法（应形如 X.Y.Z）", in.VersionName))
 	}
+	if in.ADIRegistration != "" && !adiRegistrationRe.MatchString(in.ADIRegistration) {
+		return nil, errBadRequest("adiRegistration 非法（应为 Google 控制台复制的单行标识，仅字母数字，最长 128）")
+	}
 	brand, err := s.repo.GetBrandByCode(ctx, in.Brand)
 	if err != nil {
 		return nil, errBadRequest(fmt.Sprintf("品牌 %q 不存在", in.Brand))
+	}
+	if !scope.BrandAllowed(brand.Code) {
+		return nil, errForbidden(fmt.Sprintf("品牌 %q 不在你的数据范围内", brand.Code))
 	}
 
 	// 去重 + 归一 flavors，并校验都属于该品牌的 enabled 渠道（避免给构建机不存在/未启用的 flavor）。
@@ -57,9 +75,9 @@ func (s *Service) CreateBuildJob(ctx context.Context, in CreateBuildJobInput) (*
 	if err != nil {
 		return nil, err
 	}
-	enabled := make(map[string]bool, len(known))
+	channelByFlavor := make(map[string]model.Channel, len(known))
 	for i := range known {
-		enabled[known[i].FlavorName] = true
+		channelByFlavor[known[i].FlavorName] = known[i]
 	}
 	seen := map[string]bool{}
 	flavors := make([]string, 0, len(in.Flavors))
@@ -68,8 +86,12 @@ func (s *Service) CreateBuildJob(ctx context.Context, in CreateBuildJobInput) (*
 		if f == "" || seen[f] {
 			continue
 		}
-		if !enabled[f] {
+		ch, ok := channelByFlavor[f]
+		if !ok {
 			return nil, errBadRequest(fmt.Sprintf("flavor %q 不是品牌 %s 下的 enabled 渠道", f, brand.Code))
+		}
+		if !scope.ChannelAllowed(brand.Code, ch.ID) {
+			return nil, errForbidden(fmt.Sprintf("flavor %q 不在你的数据范围内", f))
 		}
 		seen[f] = true
 		flavors = append(flavors, f)
@@ -85,13 +107,14 @@ func (s *Service) CreateBuildJob(ctx context.Context, in CreateBuildJobInput) (*
 	flavorsJSON, _ := json.Marshal(flavors)
 
 	rec := &model.BuildRecord{
-		Name:        name,
-		BrandCode:   brand.Code,
-		Flavors:     string(flavorsJSON),
-		TestEvents:  in.TestEvents,
-		Status:      model.BuildQueued,
-		VersionName: in.VersionName,
-		ApkURLs:     "[]",
+		Name:            name,
+		BrandCode:       brand.Code,
+		Flavors:         string(flavorsJSON),
+		TestEvents:      in.TestEvents,
+		ADIRegistration: in.ADIRegistration,
+		Status:          model.BuildQueued,
+		VersionName:     in.VersionName,
+		ApkURLs:         "[]",
 	}
 	if err := s.repo.CreateBuildRecord(ctx, rec); err != nil {
 		return nil, err
@@ -195,9 +218,11 @@ func (s *Service) AddBuildArtifact(ctx context.Context, recordID uint64, in AddB
 	return a, nil
 }
 
-// ListBuildRecords 构建历史（按品牌/状态筛选）。
-func (s *Service) ListBuildRecords(ctx context.Context, brandCode, status string, limit int) ([]model.BuildRecord, error) {
-	return s.repo.ListBuildRecords(ctx, repo.BuildRecordFilter{BrandCode: brandCode, Status: status, Limit: limit})
+// ListBuildRecords 构建历史（按品牌/状态筛选，按调用者数据范围过滤，见 docs/admin/10-rbac.md）。
+func (s *Service) ListBuildRecords(ctx context.Context, scope auth.Scope, brandCode, status string, limit int) ([]model.BuildRecord, error) {
+	f := repo.BuildRecordFilter{BrandCode: brandCode, Status: status, Limit: limit}
+	applyBuildRecordScope(&f, scope)
+	return s.repo.ListBuildRecords(ctx, f)
 }
 
 // GetBuildRecord 单条构建记录（含产物）。

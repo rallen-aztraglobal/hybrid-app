@@ -11,6 +11,8 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- FCM 推送：Android 13+（API 33+）需运行时动态申请；minSdk 29 需声明后才可在 33+ 动态申请 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- 设备信息采集（GAID）：Android 13+（API 33+）起需显式声明该权限，否则 GAID 恒为全零 -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>
     <!-- 华为 AppGallery 安装来源：Adjust 的 huawei-referrer 插件读
          content://com.huawei.appmarket.commondata/item/5 拿 referrer。targetSdk 30+ 的包可见性
          限制下必须显式声明该 provider，否则 resolveContentProvider 返回 null，华为包的安装
@@ -64,13 +66,34 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- ✅ deeplink 入口（scheme 按大渠道注入：bp=bingo, ap/gp=gzone） -->
+            <!-- ✅ 品牌级 deeplink 入口（scheme 按大渠道注入，见 build.gradle brandConfig：
+                 ap=arenaplus, gp=gzone, bp=bingo）。同品牌所有小渠道包共用，装了多个同品牌包会弹
+                 选择器/唤错包；仅为兼容存量链接保留（如 H5 写死的 bingo://deposit-success-back），
+                 新投放链接一律用下面的包级 scheme。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="${deeplinkScheme}" />
             </intent-filter>
+
+            <!-- ✅ 包级 deeplink 入口：scheme = applicationId（如 com.bingoplus.bpocmk70187.op://home）。
+                 applicationId 全局唯一（ADR-0009），一个包一个 scheme、不会唤错包；用 AGP 内置的
+                 ${applicationId} 占位符，无需改 Gradle。AppsFlyer OneLink 的 af_dp / URI scheme
+                 备用唤起地址填这个。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="${applicationId}" />
+            </intent-filter>
+
+            <!-- ✅ Adjust 品牌短链入口（BP 原始事件模式，见 docs/admin/08-adjust.md / BpRawAdjustTracker）：
+                 未在此静态声明——只对 adjust-tokens.json 中 bpRawEvents=true 且 deepLinkHost 非空的
+                 变体，由 app/build.gradle 的 androidComponents.onVariants 生成一份 overlay manifest
+                 并合并进来（见该处 GenerateAppLinkManifestTask）。这样未开启该模式的渠道包
+                 不会带任何 https intent-filter，不会触发系统 App Links 校验、不出现在「默认打开」
+                 列表里。autoVerify 需在 Adjust 面板为各绑定包登记证书指纹才能完成 App Links 自动验证。 -->
 
         </activity>
     </application>

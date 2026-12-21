@@ -27,7 +27,9 @@ React 18 后台  ──→  Go(Echo) + MySQL + imaging + 对象存储（单静�
 | [05 · 运维部署手册（极简）](./05-deployment.md) 🛠 | 运维只做：放证书 → 填域名 → `pull && up`；日常运维/排查 | 运维 |
 | [06 · 镜像构建与发布](./06-release.md) | 我方 CI 构建/推送版本化镜像、keystore 带外交付、发布包 | 我方 |
 | [07 · Firebase 推送(FCM)](./07-push.md) 🔔 | APK 集成 FCM + Console 编辑推送选渠道包批量发送；按品牌 3 项目、设备 token 库、HTTP v1 发送、即时+定时 | 推送 |
-| [08 · Adjust 归因](./08-adjust.md) 📊 | 按 flavor 绑定 App Token 即集成、未绑定则休眠（同 FCM gate）；后台填 token + 上传事件 CSV，事件复用 sendAFEvent fan-out | 归因 |
+| [08 · Adjust 归因](./08-adjust.md) 📊 | 按 flavor 绑定 App Token 即集成、未绑定则休眠（同 FCM gate）；后台填 token + 上传事件 CSV，事件复用 sendAFEvent fan-out；§11「BP 原始事件」模式按渠道切换 H5 scheme 事件分支（ADR-0018） | 归因 |
+| [11 · 设备管理](./11-devices.md) 📱 | APK 上报 GAID/Adjust ADID/OAID；Console 按渠道+注册时间筛选、多选、导出受众 CSV（Meta 不哈希小写 / TikTok SHA256 两列） | 受众导出 |
+| [12 · 马甲包弹窗](./12-popup.md) 🪧 | 后台配 P1–P8 弹窗（素材/投放/定向/行为开关）、App 冷启动拉取+预热、频控写死客户端、关闭降级为便条、卡片级埋点按天聚合看展示率/点击率（ADR-0019）；原型 [ui/popup.html](./ui/popup.html) | 弹窗 |
 | [UI 原型](./ui/index.html) 🎨 | 单文件 HTML，浏览器直接打开。3 Tab / 渠道卡片 / 新增抽屉 / 图标九宫格 / 域名配置 / 打包中心 | ①②④ |
 
 > UI 原型已用浏览器实测渲染，截图见对话。运营版用 React 18 复刻该设计。
@@ -36,7 +38,7 @@ React 18 后台  ──→  Go(Echo) + MySQL + imaging + 对象存储（单静�
 
 | # | 你的需求 | 落地 |
 | --- | --- | --- |
-| ① | 三大渠道分 Tab | 后台顶部品牌 Tab（ArenaPlus/BingoPlus/GameZone），各带渠道计数与品牌色 |
+| ① | 三大渠道分 Tab | 后台顶部品牌 Tab（ArenaPlus/BingoPlus/GameZone），各带渠道计数与品牌色；只做上架包的 WavePlay 不在渠道 Tab 里（ADR-0017）|
 | ② | 子渠道增删改 + 名字/icon/包名/PAL_CODE + Xcode 式图标 | 渠道 CRUD + 唯一性校验；图标传 1 张主图，前端方形裁剪、后端 imaging（纯 Go）生成 5 档×方形/圆形/自适应共 15 张，九宫格展示各尺寸位置、可单槽覆盖 |
 | ③ | 本地打包拉后台配置 + 跨平台 | `hybrid-pack` Go CLI：`pull` 渲染出现有 Gradle 认识的 CSV/res，`build` 跨平台调 gradlew；交叉编译成 Win/macOS/Linux ~5–15MB 单文件二进制 |
 | ④ | 主域名+3备用、容灾、不乱换 | DomainResolver 状态机：本机网络闸门 + 中立连通性探针双保险，只在确认域名故障时切换，本机断网只提示不乱换；实时拉取+自更新缓存使域名可热更 |

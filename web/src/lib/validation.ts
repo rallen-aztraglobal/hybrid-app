@@ -1,4 +1,5 @@
 import type { Channel, ChannelInput, DomainEntry, BrandCode } from './types';
+import { validateExtraQuery } from './landingUrl';
 
 /**
  * 校验层 —— 落实 CLAUDE.md 硬护栏 #5 与 ADR-0009（身份唯一性）+ 01-architecture.md §5.7（域名规则）。
@@ -17,6 +18,95 @@ export interface FieldError {
 const FLAVOR_RE = /^[a-z][a-z0-9]*$/; // Gradle flavor：小写字母开头，字母数字
 const APPID_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/; // 反域名包名，至少两段
 const PAL_RE = /^\d{6,}$/; // 现网 pal_code 都是长数字串
+const SIGNING_KEY_RE = /^[a-z][a-z0-9_-]{0,31}$/; // 签名 key ID：小写字母开头，字母数字/下划线/连字符，≤32 位
+
+const AF_ONELINK_HOST_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.onelink\.me$/;
+
+/**
+ * AF OneLink 子域名规范化（与服务端一致）：
+ * trim + 转小写 → 去掉开头 http(s):// → 在第一个 `/`、`?`、`#` 处截断。
+ * 运营可能直接粘贴整条 OneLink 链接（`https://bpocmk001.onelink.me/ABCD?pid=x` → `bpocmk001.onelink.me`）。
+ * 纯函数；不做合法性判断（见 validateAfOneLinkHost）。
+ */
+export function normalizeAfOneLinkHost(raw: string): string {
+  let v = (raw ?? '').trim().toLowerCase();
+  v = v.replace(/^https?:\/\//, '');
+  const cut = v.search(/[/?#]/);
+  if (cut >= 0) v = v.slice(0, cut);
+  return v;
+}
+
+/**
+ * AF OneLink 子域名校验：入参可为原始输入，内部先规范化。
+ * 空合法（未配置）；非空须匹配 `xxx.onelink.me`。返回错误信息或 null。
+ * 跨渠道唯一由服务端校验，此处不查。
+ */
+export function validateAfOneLinkHost(raw: string): string | null {
+  const v = normalizeAfOneLinkHost(raw);
+  if (!v) return null;
+  return AF_ONELINK_HOST_RE.test(v) ? null : '格式应为 xxx.onelink.me';
+}
+
+/** 传音商店（Palm Store）的 store.code（ADR-0022）：这个商店的渠道默认开「传音归因」。 */
+export const TRANSSION_STORE_CODE = 'tr';
+
+/** 传音在 AppsFlyer 的预装名称（固定值，服务端对开了传音归因的渠道自动下发，前端只做展示）。 */
+export const TRANSSION_AF_PREINSTALL_NAME = 'shalltry_int';
+
+/**
+ * 渠道未显式配置「传音归因」时的默认规则（与服务端 model.DefaultTranssionAttribution 一致）：
+ * 应用商店为传音即开，其它商店 / 未选商店不开（ADR-0022 修订）。
+ */
+export function defaultTranssionAttribution(storeCode: string | null | undefined): boolean {
+  return storeCode === TRANSSION_STORE_CODE;
+}
+
+const ADJUST_TRACKER_RE = /^[A-Za-z0-9]{6,12}$/;
+
+/**
+ * Adjust 默认 tracker 规范化（与服务端 normalizeAdjustDefaultTracker 一致）：trim；运营可能粘贴整条链接，
+ * 按 trackerFromAdjustUrl 取 token。**链接里找不到 tracker 时原样返回**，交给校验报错——不能退而取路径里的
+ * 普通单词（impression / welcome 等），那样会静默存进错误的 tracker。纯函数。
+ */
+export function normalizeAdjustDefaultTracker(raw: string): string {
+  const v = (raw ?? '').trim();
+  if (!v.includes('://')) return v;
+  return trackerFromAdjustUrl(v) ?? v;
+}
+
+/**
+ * 从 Adjust 链接里取 tracker token：优先 `adj_t` / `adjust_t` 参数（host 不限）；否则只认 Adjust 自家
+ * tracker 域名（*.adjust.com / *.adjust.net.in / *.adjust.world）的最后一段路径，如
+ * `https://app.adjust.com/<token>`、`https://view.adjust.com/impression/<token>`。找不到返回 null。
+ */
+function trackerFromAdjustUrl(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return null;
+  }
+  for (const key of ['adj_t', 'adjust_t']) {
+    const t = u.searchParams.get(key)?.trim();
+    if (t) return t;
+  }
+  const host = u.hostname.toLowerCase();
+  const isAdjustHost = ['adjust.com', 'adjust.net.in', 'adjust.world'].some(
+    (d) => host === d || host.endsWith(`.${d}`),
+  );
+  if (!isAdjustHost) return null;
+  const segs = u.pathname.replace(/^\/+|\/+$/g, '').split('/');
+  const last = segs[segs.length - 1];
+  return last || null;
+}
+
+/** Adjust 默认 tracker 校验：空合法（不设置）；非空须为 6~12 位字母数字。返回错误信息或 null。 */
+export function validateAdjustDefaultTracker(raw: string): string | null {
+  const v = normalizeAdjustDefaultTracker(raw);
+  if (!v) return null;
+  if (v.includes('://')) return '没能从链接里找到 tracker，请直接填 tracker token';
+  return ADJUST_TRACKER_RE.test(v) ? null : '应为 6~12 位字母数字的 tracker token';
+}
 
 /**
  * 合成 flavor：基础 flavor + 可选商店后缀（下划线连接）。
@@ -105,6 +195,27 @@ export function checkFormat(input: ChannelInput, baseFlavor?: string): FieldErro
     errors.push({ field: 'palCode', message: 'PAL_CODE 应为纯数字串' });
   }
 
+  // 签名 key：空 = 默认，非空须匹配 GET /api/signing-keys 下发的 id 格式。
+  const signingKey = (input.signingKey ?? '').trim();
+  if (signingKey && !SIGNING_KEY_RE.test(signingKey)) {
+    errors.push({ field: 'signingKey', message: '签名 key ID 须小写字母开头，仅含字母数字/下划线/连字符（≤32 位）' });
+  }
+
+  const afErr = validateAfOneLinkHost(input.afOneLinkHost ?? '');
+  if (afErr) {
+    errors.push({ field: 'afOneLinkHost', message: afErr });
+  }
+
+  const trackerErr = validateAdjustDefaultTracker(input.adjustDefaultTracker ?? '');
+  if (trackerErr) {
+    errors.push({ field: 'adjustDefaultTracker', message: trackerErr });
+  }
+
+  const extraErr = validateExtraQuery(input.extraQuery ?? '');
+  if (extraErr) {
+    errors.push({ field: 'extraQuery', message: extraErr });
+  }
+
   return errors;
 }
 
@@ -120,7 +231,7 @@ export function validateChannel(
 ): FieldError[] {
   const errors = [...checkFormat(input, baseFlavor), ...checkUniqueness(input, existing, selfId)];
   if (!input.useBrandDomains) {
-    const de = validateDomains(input.domains ?? []);
+    const de = validateLandingDomains(input.domains ?? []);
     if (de.length) {
       errors.push({ field: 'domains', message: de[0] });
     }
@@ -172,6 +283,29 @@ export function validateDomains(domains: DomainEntry[]): string[] {
   return errors;
 }
 
+/** 子渠道 / 上架包独立 URL：保留落地页路径，同时与后端的列宽、按 host 去重规则一致。 */
+export function validateLandingDomains(domains: DomainEntry[]): string[] {
+  const errors = validateDomains(domains);
+  if (errors.length) return errors;
+  const seenHosts = new Set<string>();
+  const encoder = new TextEncoder();
+  for (const domain of domains.filter((d) => d.url.trim())) {
+    const raw = domain.url.trim();
+    const parsed = new URL(raw);
+    const normalized = parsed.origin + (parsed.pathname === '/' ? '' : parsed.pathname) + parsed.search + parsed.hash;
+    // URL 会省略显式 :443、解析点路径；同时检查原始长度，避免后端保留它们时超出列宽。
+    if (Math.max(encoder.encode(raw).length, encoder.encode(normalized).length) > 255) {
+      const tag = domain.position === 0 ? '主域名' : `备用${domain.position}`;
+      errors.push(`${tag}：URL 不能超过 255 字节（含路径编码）`);
+    }
+    if (seenHosts.has(parsed.hostname)) {
+      errors.push(`域名重复：${parsed.hostname}（不同路径仍属于同一域名）`);
+    }
+    seenHosts.add(parsed.hostname);
+  }
+  return errors;
+}
+
 /** 单个域名 URL 形态校验。返回错误信息或 null。 */
 export function validateDomainUrl(url: string): string | null {
   if (!url) return '不能为空';
@@ -192,6 +326,20 @@ export function validateDomainUrl(url: string): string | null {
   return null;
 }
 
+/**
+ * Adjust 短链 host 校验（仅存 host，如 `link.bingoplus.com`，不含 `https://` 或路径）。
+ * 与后端 PUT /api/brands/:code/adjust 的校验保持一致：去空白、转小写、不含 `/`/`:`/空白、超 128 报错。
+ * 返回归一化后的值 + 错误信息（空字符串合法，代表清空/未配置）。
+ */
+export function normalizeAdjustDeepLinkHost(raw: string): { value: string; error: string | null } {
+  const value = raw.trim().toLowerCase();
+  if (!value) return { value, error: null };
+  if (value.length > 128) return { value, error: 'Adjust 短链 host 不能超过 128 字符' };
+  // 与后端 normalizeAdjustDeepLinkHost 同一字符集：只允许字母数字点横线，不带 scheme/路径/端口。
+  if (!/^[a-z0-9.-]+$/.test(value)) return { value, error: '只能是 host（字母、数字、点、横线），不要带 https://、路径或端口' };
+  return { value, error: null };
+}
+
 /** 品牌下渠道计数（不含 archived），用于 Tab/侧栏徽标。 */
 export function countChannels(channels: Channel[], brand: BrandCode): number {
   return channels.filter((c) => c.brandCode === brand && c.status !== 'archived').length;
@@ -203,6 +351,18 @@ export function validateVersionName(v: string): string | null {
   const s = v.trim();
   if (!s) return '版本号必填';
   if (!VERSION_RE.test(s)) return '版本号须为 X.Y.Z（如 1.0.3）';
+  return null;
+}
+
+/**
+ * Android 开发者验证（包名注册）标识校验：选填；填了须是 Google 控制台复制的单行 token。
+ * 规则与后端 service.adiRegistrationRe 保持一致（它会被原样写进 APK 的 assets 文件）。
+ */
+const ADI_REGISTRATION_RE = /^[A-Za-z0-9_=-]{1,128}$/;
+export function validateAdiRegistration(v: string): string | null {
+  const s = v.trim();
+  if (!s) return null;
+  if (!ADI_REGISTRATION_RE.test(s)) return '标识格式不对：应为 Google 控制台复制的一段字母数字，不含空格/换行';
   return null;
 }
 

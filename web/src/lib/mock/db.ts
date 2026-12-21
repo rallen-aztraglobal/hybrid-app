@@ -19,6 +19,7 @@ import { BRAND_META, BRAND_ORDER } from '../brands';
 import { parseChannelsCsv } from '../csv';
 import { countChannels } from '../validation';
 import { cap } from '../text';
+import { applyScheduleAction, type PushScheduleAction, type PushSchedulePayload } from '../pushSchedule';
 import { AP_CSV } from './channels.ap.csv';
 import { BP_CSV } from './channels.bp.csv';
 import { GP_CSV } from './channels.gp.csv';
@@ -28,7 +29,8 @@ import { GP_CSV } from './channels.gp.csv';
  * 真实部署时由 Go 后端 + MySQL 取代；API 客户端在 fetch 失败时回退到此。
  */
 
-const CSV_BY_BRAND: Record<BrandCode, string> = { ap: AP_CSV, bp: BP_CSV, gp: GP_CSV };
+// wp 只做上架包（ADR-0017）：没有 channels/wp.csv，故为空串——mock 下它不产出任何渠道。
+const CSV_BY_BRAND: Record<BrandCode, string> = { ap: AP_CSV, bp: BP_CSV, gp: GP_CSV, wp: '' };
 
 // 演示用：把每个品牌靠后的少数渠道标记为停用，让筛选器有内容可筛。
 const DISABLED_FLAVORS = new Set([
@@ -47,6 +49,19 @@ const SEEDED_LATEST_APK: Record<string, string> = {
   ap01040: '/apks/ap/ap01040/1.0.3/app-ap01040-release.apk',
 };
 
+// 演示用：这批 flavor 当年用「商店老 key（empty-app）」签名并已上架商店，不能换成默认 key
+// （商店按包名绑定证书）。mock CSV 中只收录了 ap01018 / gzmkt031，其余 4 个（ap01019~ap01022）
+// 不在本地演示数据集里，故此处不硬造。
+const SEEDED_SIGNING_KEY: Record<string, string> = {
+  ap01018: 'emptyapp',
+  gzmkt031: 'emptyapp',
+};
+
+/** mock 种子：演示「已配置 AF OneLink 子域名」的渠道（真实数据由后端下发）。 */
+const SEEDED_AF_ONELINK: Record<string, string> = {
+  ap01018: 'ap01018.onelink.me',
+};
+
 function buildChannels(): Channel[] {
   const all: Channel[] = [];
   for (const brand of BRAND_ORDER) {
@@ -54,6 +69,8 @@ function buildChannels(): Channel[] {
     for (const c of list) {
       if (DISABLED_FLAVORS.has(c.flavorName)) c.status = 'disabled';
       if (SEEDED_LATEST_APK[c.flavorName]) c.latestApkUrl = SEEDED_LATEST_APK[c.flavorName];
+      if (SEEDED_SIGNING_KEY[c.flavorName]) c.signingKey = SEEDED_SIGNING_KEY[c.flavorName];
+      if (SEEDED_AF_ONELINK[c.flavorName]) c.afOneLinkHost = SEEDED_AF_ONELINK[c.flavorName];
     }
     all.push(...list);
   }
@@ -67,6 +84,7 @@ const HEALTH_PRESET: Record<BrandCode, DomainHealth[]> = {
   ap: ['ok', 'ok', 'warn'],
   bp: ['ok', 'down'],
   gp: ['ok', 'ok'],
+  wp: ['ok'],
 };
 
 function brandDomains(brand: BrandCode): DomainEntry[] {
@@ -83,7 +101,11 @@ const brandDomainStore: Record<BrandCode, DomainEntry[]> = {
   ap: brandDomains('ap'),
   bp: brandDomains('bp'),
   gp: brandDomains('gp'),
+  wp: brandDomains('wp'),
 };
+
+// Adjust 短链 host（仅 bp 品牌在 UI 上展示/可编辑）；其余品牌恒空串，mock 下也一起下发。
+const brandAdjustHostStore: Record<BrandCode, string> = { ap: '', bp: '', gp: '', wp: '' };
 
 /** 模拟 nginx 静态产物地址（ADR-0008：/apks/<brand>/<flavor>/<versionName>/...）。 */
 function mockApkUrl(brand: BrandCode, flavor: string, versionName: string): string {
@@ -161,7 +183,7 @@ function buildLogScript(job: BuildJob): string[] {
 // 推送管理 mock 数据（07-push.md）
 // =========================================================================
 
-let pushSeq = 10;
+let pushSeq = 20;
 
 const MOCK_PUSH_RECORDS: PushRecord[] = [
   { applicationId: 'com.arenaplus.ap01018', sent: 3200, failed: 12, finishedAt: '2026-06-20T09:15:00Z' },
@@ -169,7 +191,52 @@ const MOCK_PUSH_RECORDS: PushRecord[] = [
   { applicationId: 'com.gamezone.gzmkt001', sent: 900, failed: 30, errorSample: 'UNREGISTERED token', finishedAt: '2026-06-20T09:17:00Z' },
 ];
 
+/** 演示用：以「今天」为基准的周期任务时刻（每天 10:00，已跑 3 次）。 */
+function mockDailyAt(dayOffset: number): string {
+  const d = new Date();
+  d.setDate(d.getDate() + dayOffset);
+  d.setHours(10, 0, 0, 0);
+  return d.toISOString();
+}
+
 let pushCampaigns: (PushCampaign & { records?: PushRecord[] })[] = [
+  {
+    id: '11',
+    name: '每日签到提醒 · 第3次',
+    title: '今日签到奖励已到账',
+    body: '连续签到 7 天可领取额外福利，点击立即签到',
+    deeplinkPath: '/checkin',
+    targetAppIds: ['com.arenaplus.ap01018', 'com.arenaplus.ap01034'],
+    status: 'done',
+    parentId: '10',
+    sentAt: mockDailyAt(-1),
+    totalDevices: 4800,
+    successCount: 4781,
+    failureCount: 19,
+    createdBy: 'Daly',
+    createdAt: mockDailyAt(-1),
+    records: [],
+  },
+  {
+    id: '10',
+    name: '每日签到提醒',
+    title: '今日签到奖励已到账',
+    body: '连续签到 7 天可领取额外福利，点击立即签到',
+    deeplinkPath: '/checkin',
+    targetAppIds: ['com.arenaplus.ap01018', 'com.arenaplus.ap01034'],
+    status: 'scheduled',
+    scheduledAt: mockDailyAt(new Date().getHours() >= 10 ? 1 : 0),
+    repeatEveryDays: 1,
+    repeatMaxRuns: 14,
+    runCount: 3,
+    lastRunAt: mockDailyAt(-1),
+    totalDevices: 0,
+    successCount: 0,
+    failureCount: 0,
+    createdBy: 'Daly',
+    createdAt: mockDailyAt(-4),
+    records: [],
+  },
   {
     id: '9',
     name: '618 大促活动',
@@ -235,9 +302,11 @@ export const mockDb = {
         name: meta.name,
         scheme: meta.scheme,
         hmsEnabled: meta.hmsEnabled,
+        supportsChannels: meta.supportsChannels,
         accentColor: meta.accentColor,
         channelCount: countChannels(channels, code),
         domains: brandDomainStore[code].map((d) => ({ ...d })),
+        adjustDeepLinkHost: brandAdjustHostStore[code],
       };
     });
   },
@@ -252,6 +321,12 @@ export const mockDb = {
       .filter((d) => d.url.trim())
       .map((d) => ({ ...d, health: d.health ?? 'ok' }));
     return this.getBrandDomains(code);
+  },
+
+  /** 保存品牌级 Adjust 短链 host（仅 bp 使用；mock 下不限制品牌，前端只对 bp 展示入口）。 */
+  setBrandAdjustHost(code: BrandCode, host: string): Brand {
+    brandAdjustHostStore[code] = host;
+    return this.listBrands().find((b) => b.code === code)!;
   },
 
   listChannels(): Channel[] {
@@ -295,6 +370,7 @@ export const mockDb = {
       flavors: req.flavors,
       versionName: req.versionName,
       testEvents: req.testEvents,
+      adiRegistration: req.adiRegistration || undefined,
       status: 'running',
       operator: 'Daly',
       artifacts: [],
@@ -311,14 +387,20 @@ export const mockDb = {
 
   /** 推送功能门控（前端 feature gate）：mock 默认 enabled=false 模拟「未配置」态。 */
   getPushStatus(): PushStatus {
-    return { enabled: false, brands: { ap: false, bp: false, gp: false } };
+    // wp 无渠道设备（只做上架包），品牌级推送对它恒为未配置。
+    return { enabled: false, brands: { ap: false, bp: false, gp: false, wp: false } };
   },
 
   listPushCampaigns(brand?: string): PushCampaign[] {
     let list = pushCampaigns.map(({ records: _r, ...c }) => c as PushCampaign);
     if (brand) {
       // 按 targetAppIds 的 applicationId 前缀过滤（com.<brand>）
-      const prefixMap: Record<string, string> = { ap: 'com.arenaplus.', bp: 'com.bingoplus.', gp: 'com.gamezone.' };
+      const prefixMap: Record<string, string> = {
+        ap: 'com.arenaplus.',
+        bp: 'com.bingoplus.',
+        gp: 'com.gamezone.',
+        wp: 'com.waveplay.',
+      };
       const prefix = prefixMap[brand];
       if (prefix) {
         list = list.filter((c) => c.targetAppIds.some((id) => id.startsWith(prefix)));
@@ -401,10 +483,27 @@ export const mockDb = {
     };
   },
 
-  schedulePushCampaign(id: string, scheduledAt: string): PushCampaign {
+  schedulePushCampaign(id: string, p: PushSchedulePayload): PushCampaign {
     const idx = pushCampaigns.findIndex((c) => c.id === id);
     if (idx < 0) throw new Error('Campaign not found');
-    pushCampaigns[idx] = { ...pushCampaigns[idx], status: 'scheduled', scheduledAt };
+    if (pushCampaigns[idx].status !== 'draft') throw new Error('仅 draft 可设置定时');
+    pushCampaigns[idx] = {
+      ...pushCampaigns[idx],
+      status: 'scheduled',
+      scheduledAt: p.scheduledAt,
+      repeatEveryDays: p.repeatEveryDays,
+      repeatEndAt: p.repeatEveryDays ? p.repeatEndAt : undefined,
+      repeatMaxRuns: p.repeatEveryDays ? p.repeatMaxRuns : 0,
+      runCount: 0,
+    };
+    const { records: _r, ...c } = pushCampaigns[idx];
+    return { ...c } as PushCampaign;
+  },
+
+  pushScheduleAction(id: string, action: PushScheduleAction): PushCampaign {
+    const idx = pushCampaigns.findIndex((c) => c.id === id);
+    if (idx < 0) throw new Error('Campaign not found');
+    pushCampaigns[idx] = applyScheduleAction(pushCampaigns[idx], action);
     const { records: _r, ...c } = pushCampaigns[idx];
     return { ...c } as PushCampaign;
   },

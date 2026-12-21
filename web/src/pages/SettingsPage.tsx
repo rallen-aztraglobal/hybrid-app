@@ -7,8 +7,10 @@
  *  - **安全红线提示**：keystore / 签名口令永不进后台（CLAUDE.md #4）。
  */
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { resolveAppConfig, type ResolveResult } from '@/lib/runtimeConfig';
 import { useAuthStore } from '@/store/authStore';
+import { PERM } from '@/lib/permissions';
 import { useChannels, useCreateStore, useDeleteStore, useStores, useUpdateStore } from '@/hooks/queries';
 import { BRAND_META } from '@/lib/brands';
 import type { Store } from '@/lib/types';
@@ -19,58 +21,77 @@ import { cn } from '@/lib/cn';
 
 export function SettingsPage() {
   const user = useAuthStore((s) => s.user);
+  const hasPerm = useAuthStore((s) => s.hasPerm);
 
   return (
-    <section className="flex flex-col gap-4 max-w-[760px]">
-      {/* 账号与权限 */}
-      <div className="section-card">
-        <h3 className="text-[13px] font-bold mb-3">账号与权限（RBAC）</h3>
-        <div className="text-[12.5px] text-ink-2 mb-3">
-          当前登录：<b>{user?.username}</b>（{user?.role}）
+    <section className="flex flex-col gap-4 max-w-[1560px]">
+      {/* 多列瀑布流（CSS columns）而不是 grid：这几张卡内容高矮差很多，grid 会按「行」对齐，
+          矮卡所在行的行尾就留出大片空洞（改版前的实际观感）。columns 按内容自然往下填，
+          不产生空行；break-inside-avoid 保证单张卡不会被拆到两列去。 */}
+      <div className="columns-1 lg:columns-2 2xl:columns-3 gap-4">
+        {/* 账号与权限（RBAC，10-rbac.md：role + perms 取代旧的 admin/operator/viewer 三档硬编码）。
+            角色/用户管理本身已拆成侧边栏「系统」分组下的独立菜单页（/roles、/users），
+            这里只留概览信息 + 跳转指引。 */}
+        <div className="section-card mb-4 break-inside-avoid">
+          <h3 className="text-[13px] font-bold mb-3">账号与权限（RBAC）</h3>
+          <div className="text-[12.5px] text-ink-2 mb-1">
+            当前登录：<b>{user?.username}</b> · 角色 <b>{user?.role.name ?? '—'}</b>
+            {user?.role.builtin && (
+              <span className="ml-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#dbeafe] text-[#1d4ed8]">
+                内置
+              </span>
+            )}
+          </div>
+          <div className="text-[11.5px] text-muted">
+            拥有 {user?.perms.length ?? 0} 项权限点；具体角色的权限分配见侧边栏「系统 ·{' '}
+            {hasPerm(PERM.ROLE_MANAGE) ? (
+              <Link to="/roles" className="text-brand hover:underline">
+                角色管理
+              </Link>
+            ) : (
+              '角色管理'
+            )}
+            」菜单
+            {hasPerm(PERM.USER_MANAGE) && (
+              <>
+                ；账号增删改见「系统 ·{' '}
+                <Link to="/users" className="text-brand hover:underline">
+                  用户管理
+                </Link>
+                」菜单
+              </>
+            )}
+            。
+          </div>
         </div>
-        <div className="grid grid-cols-3 gap-3">
-          {[
-            { role: 'admin', desc: '全部权限：账号、域名、渠道、打包' },
-            { role: 'operator', desc: '渠道 CRUD、图标、触发打包' },
-            { role: 'viewer', desc: '只读：查看渠道与构建记录' },
-          ].map((r) => (
-            <div
-              key={r.role}
-              className={cn(
-                'rounded-[10px] border p-3',
-                user?.role === r.role ? 'border-brand bg-[rgba(99,102,241,.05)]' : 'border-line bg-panel-2',
-              )}
-            >
-              <div className="font-semibold text-[13px]">{r.role}</div>
-              <div className="text-[11.5px] text-muted mt-1">{r.desc}</div>
-            </div>
-          ))}
+
+        {/* 探针 / CDN */}
+        <div className="section-card mb-4 break-inside-avoid">
+          <h3 className="text-[13px] font-bold mb-3">探针端点 · CDN 快照</h3>
+          <KeyVal k="业务特征探针 probePath" v="/healthz" hint="供 APK 校验「确实是我们的站点」（ADR-0003）" />
+          <KeyVal
+            k="运行时配置端点"
+            v="GET /api/app/config?palcode="
+            hint="部署在抗封 CDN / 对象存储，保存域名即生成静态快照（ADR-0002）"
+          />
+          <KeyVal
+            k="中立连通性探针"
+            v="gstatic / cloudflare generate_204"
+            hint="裁决「域名故障 vs 本机网络」，绝不乱换（ADR-0003）"
+          />
+        </div>
+
+        {/* 应用商店 / 运行时预览：组件自带 section-card 根节点，外面包一层承载瀑布流的间距与断列控制 */}
+        <div className="mb-4 break-inside-avoid">
+          <StoresManager />
+        </div>
+
+        <div className="mb-4 break-inside-avoid">
+          <RuntimePreview />
         </div>
       </div>
 
-      {/* 探针 / CDN */}
-      <div className="section-card">
-        <h3 className="text-[13px] font-bold mb-3">探针端点 · CDN 快照</h3>
-        <KeyVal k="业务特征探针 probePath" v="/healthz" hint="供 APK 校验「确实是我们的站点」（ADR-0003）" />
-        <KeyVal
-          k="运行时配置端点"
-          v="GET /api/app/config?palcode="
-          hint="部署在抗封 CDN / 对象存储，保存域名即生成静态快照（ADR-0002）"
-        />
-        <KeyVal
-          k="中立连通性探针"
-          v="gstatic / cloudflare generate_204"
-          hint="裁决「域名故障 vs 本机网络」，绝不乱换（ADR-0003）"
-        />
-      </div>
-
-      {/* 应用商店 */}
-      <StoresManager />
-
-      {/* 运行时配置预览 */}
-      <RuntimePreview />
-
-      {/* 安全红线 */}
+      {/* 安全红线：全宽警示条，不塞进网格（阅读体验上更像 banner 而非卡片） */}
       <div
         className="rounded-card p-[18px] border"
         style={{ borderColor: 'rgba(239,68,68,.3)', background: 'rgba(239,68,68,.04)' }}
@@ -113,6 +134,7 @@ const STORE_CODE_RE = /^[a-z][a-z0-9]*$/;
  * code 一经创建不可改（会影响既有渠道的 flavor/包名语义）；删除被引用的商店会被后端拒绝。
  */
 function StoresManager() {
+  const canManage = useAuthStore((s) => s.hasPerm(PERM.STORE_MANAGE));
   const { data: stores, isLoading } = useStores();
   const createStore = useCreateStore();
   const updateStore = useUpdateStore();
@@ -212,17 +234,19 @@ function StoresManager() {
     <div className="section-card">
       <div className="flex items-center justify-between mb-3">
         <h3 className="text-[13px] font-bold">应用商店</h3>
-        <Button onClick={() => setAdding((v) => !v)}>
-          <PlusIcon className="w-4 h-4" />
-          新增商店
-        </Button>
+        {canManage && (
+          <Button onClick={() => setAdding((v) => !v)}>
+            <PlusIcon className="w-4 h-4" />
+            新增商店
+          </Button>
+        )}
       </div>
       <p className="text-[12px] text-muted mb-3">
         新增渠道时可选择发布到的应用商店；选中后其代号会作为后缀拼入 flavor（如 <span className="mono">_hw</span>），
         派生包名相应带上点号后缀。代号一经创建不可修改；被渠道引用的商店无法删除，请改为停用。
       </p>
 
-      {adding && (
+      {adding && canManage && (
         <div className="flex flex-wrap items-end gap-2 p-3 mb-3 rounded-[10px] border border-line bg-panel-2">
           <div className="flex-1 min-w-[100px]">
             <label className="block text-[11.5px] text-muted mb-1">代号 code</label>
@@ -308,21 +332,25 @@ function StoresManager() {
                 >
                   {s.status === 'enabled' ? '启用' : '停用'}
                 </span>
-                <Switch checked={s.status === 'enabled'} onChange={() => toggleStatus(s)} />
-                <button
-                  title="编辑"
-                  onClick={() => startEdit(s)}
-                  className="grid place-items-center w-[30px] h-[30px] rounded-lg border border-line bg-panel text-ink-2 hover:bg-bg hover:text-ink transition flex-none"
-                >
-                  <EditIcon className="w-[15px] h-[15px]" />
-                </button>
-                <button
-                  title="删除"
-                  onClick={() => remove(s)}
-                  className="grid place-items-center w-[30px] h-[30px] rounded-lg border border-line bg-panel text-ink-2 hover:text-down hover:border-[#fecaca] hover:bg-[#fef2f2] transition flex-none"
-                >
-                  <TrashIcon className="w-[15px] h-[15px]" />
-                </button>
+                {canManage && (
+                  <>
+                    <Switch checked={s.status === 'enabled'} onChange={() => toggleStatus(s)} />
+                    <button
+                      title="编辑"
+                      onClick={() => startEdit(s)}
+                      className="grid place-items-center w-[30px] h-[30px] rounded-lg border border-line bg-panel text-ink-2 hover:bg-bg hover:text-ink transition flex-none"
+                    >
+                      <EditIcon className="w-[15px] h-[15px]" />
+                    </button>
+                    <button
+                      title="删除"
+                      onClick={() => remove(s)}
+                      className="grid place-items-center w-[30px] h-[30px] rounded-lg border border-line bg-panel text-ink-2 hover:text-down hover:border-[#fecaca] hover:bg-[#fef2f2] transition flex-none"
+                    >
+                      <TrashIcon className="w-[15px] h-[15px]" />
+                    </button>
+                  </>
+                )}
               </div>
             )}
             {rowError?.id === s.id && <div className="mt-2 text-[12px] text-down">{rowError.message}</div>}

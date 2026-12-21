@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hybrid-app/server/internal/auth"
 	"github.com/hybrid-app/server/internal/domainutil"
 	"github.com/hybrid-app/server/internal/model"
 )
@@ -36,7 +37,7 @@ type GateRequest struct {
 // 绝不返回判定原因、命中的规则、国家码等任何可反推规则的信息——审核方也会调这个接口。
 type GateResponse struct {
 	Mode     string `json:"mode"`               // "A" | "B"
-	URL      string `json:"url,omitempty"`      // 仅 mode=B 时有值：B 面完整地址（主域名 + /?palcode=，客户端原样打开）
+	URL      string `json:"url,omitempty"`      // 仅 mode=B 时有值：B 面完整地址（主域名/落地页 URL + palcode + 自定义附加参数，客户端原样打开）
 	OpenMode string `json:"openMode,omitempty"` // 仅 mode=B 时有值："internal"（内开）| "external"（外开）
 
 	// Popup 是判 B 时那张卡片的文案配图，仅 mode=B 时下发。不配就 nil，
@@ -138,7 +139,7 @@ func (s *Service) EvaluateListingGate(ctx context.Context, req GateRequest) (*Ga
 	gb := ga.bSide()
 	return &GateResponse{
 		Mode:             model.GateModeB,
-		URL:              buildListingBSideURL(domains[0], listing.PalCode),
+		URL:              buildListingBSideURL(domains[0], listingPalCode(listing), listing.ExtraQuery, brandCarriesPalCode(listing.Brand)),
 		OpenMode:         model.NormalizeOpenMode(listing.OpenMode),
 		Popup:            gb.Popup,
 		Popups:           gb.Popups,
@@ -200,9 +201,12 @@ func (s *Service) effectiveListingDomains(ctx context.Context, l *model.ListingA
 // 管理面：CRUD
 // ————————————————————————————————————————————————————————————
 
-// ListListings 列表（含品牌/域名/网关关联）。
-func (s *Service) ListListings(ctx context.Context, platform, status, q string) ([]model.ListingApp, error) {
-	return s.repo.ListListings(ctx, repoListingFilter(platform, status, q))
+// ListListings 列表（含品牌/域名/网关关联），按调用者数据范围过滤（数据权限强制点，见
+// docs/admin/10-rbac.md）。上架包只有品牌维度，角色的渠道范围（scope_all_channels）对它不生效。
+func (s *Service) ListListings(ctx context.Context, scope auth.Scope, platform, status, q string) ([]model.ListingApp, error) {
+	f := repoListingFilter(platform, status, q)
+	applyListingScope(&f, scope)
+	return s.repo.ListListings(ctx, f)
 }
 
 // GetListing 详情。
@@ -222,7 +226,8 @@ type CreateListingInput struct {
 	Name           string
 	DisplayName    string
 	StoreURL       string
-	PalCode        string // 参考渠道包的 PAL_CODE，运营手填，必填、纯数字串（拼 B 面 /?palcode=）
+	PalCode        string // 参考渠道包的 PAL_CODE，运营手填、纯数字串（拼 B 面 /?palcode=）；渠道品牌必填，WP 这类只做上架包的品牌可空、也不下发
+	ExtraQuery     string // B 面链接自定义附加参数，选填，运营从 ? 开始手输（见 normalizeListingExtraQuery）
 	OpenMode       string // B 面打开方式：internal/external，空/非法归一化为 internal（见 model.NormalizeOpenMode）
 	AfDevKey       string
 	AfAppID        string
@@ -252,8 +257,12 @@ func (s *Service) CreateListing(ctx context.Context, in CreateListingInput) (*mo
 		return nil, errBadRequest(fmt.Sprintf("品牌 %q 不存在", in.BrandCode))
 	}
 
-	// 参考渠道包 PAL_CODE 必填、纯数字串（与渠道包表单同一口径）。
-	palCode, err := normalizeListingPalCode(in.PalCode)
+	// 参考渠道包 PAL_CODE：渠道品牌必填、纯数字串（与渠道包表单同一口径）；WP 这类不带 palcode 的品牌可留空。
+	palCode, err := normalizeListingPalCodeFor(in.PalCode, brand)
+	if err != nil {
+		return nil, err
+	}
+	extraQuery, err := normalizeListingExtraQuery(in.ExtraQuery, brand)
 	if err != nil {
 		return nil, err
 	}
@@ -279,6 +288,7 @@ func (s *Service) CreateListing(ctx context.Context, in CreateListingInput) (*mo
 		DisplayName:     strings.TrimSpace(in.DisplayName),
 		StoreURL:        strings.TrimSpace(in.StoreURL),
 		PalCode:         palCode,
+		ExtraQuery:      extraQuery,
 		Status:          model.ListingEnabled,
 		UseBrandDomains: true,  // 默认继承品牌域名
 		GateEnabled:     false, // 默认只有 A 面
@@ -303,7 +313,8 @@ type UpdateListingInput struct {
 	DisplayName    *string
 	StoreURL       *string
 	Status         *string
-	PalCode        *string // 非 nil = 改参考渠道包 PAL_CODE；仍强制非空纯数字
+	PalCode        *string // 非 nil = 改参考渠道包 PAL_CODE；渠道品牌强制非空纯数字，WP 可空
+	ExtraQuery     *string // 非 nil = 改 B 面链接自定义附加参数；空串 = 清空
 	GateEnabled    *bool
 	OpenMode       *string // 非 nil = 改 B 面打开方式；空/非法归一化为 internal（见 model.NormalizeOpenMode）
 	AfDevKey       *string
@@ -323,12 +334,15 @@ func (s *Service) UpdateListing(ctx context.Context, id uint64, in UpdateListing
 	}
 
 	fields := map[string]any{}
+	// brand 是本次更新后的生效品牌：PAL_CODE 必填与否、附加参数禁不禁 pid 都按它判。
+	brand := l.Brand
 	if in.BrandCode != nil {
-		brand, err := s.repo.GetBrandByCode(ctx, *in.BrandCode)
+		b, err := s.repo.GetBrandByCode(ctx, *in.BrandCode)
 		if err != nil {
 			return nil, errBadRequest(fmt.Sprintf("品牌 %q 不存在", *in.BrandCode))
 		}
-		fields["brand_id"] = brand.ID
+		fields["brand_id"] = b.ID
+		brand = b
 	}
 	if in.Name != nil {
 		if strings.TrimSpace(*in.Name) == "" {
@@ -342,12 +356,32 @@ func (s *Service) UpdateListing(ctx context.Context, id uint64, in UpdateListing
 	if in.StoreURL != nil {
 		fields["store_url"] = strings.TrimSpace(*in.StoreURL)
 	}
+	palCode := l.PalCode
 	if in.PalCode != nil {
-		palCode, err := normalizeListingPalCode(*in.PalCode)
+		p, err := normalizeListingPalCodeFor(*in.PalCode, brand)
 		if err != nil {
 			return nil, err
 		}
-		fields["pal_code"] = palCode
+		fields["pal_code"] = p
+		palCode = p
+	}
+	// 从 WP 改回渠道品牌时 PAL_CODE 又变成必填：库里是空的就得这次一起填上。
+	if in.BrandCode != nil && brandCarriesPalCode(brand) && palCode == "" {
+		return nil, errBadRequest("参考渠道包 PAL_CODE 必填")
+	}
+	extraQuery := l.ExtraQuery
+	if in.ExtraQuery != nil {
+		extraQuery = *in.ExtraQuery
+	}
+	// 附加参数没改但品牌改成了 WP，也要按新品牌复核一遍（库里的值可能带着 pid）。
+	if in.ExtraQuery != nil || in.BrandCode != nil {
+		normalized, err := normalizeListingExtraQuery(extraQuery, brand)
+		if err != nil {
+			return nil, err
+		}
+		if in.ExtraQuery != nil {
+			fields["extra_query"] = normalized
+		}
 	}
 	if in.OpenMode != nil {
 		fields["open_mode"] = model.NormalizeOpenMode(*in.OpenMode)
@@ -440,7 +474,8 @@ func (s *Service) DeleteListing(ctx context.Context, id uint64) error {
 // ————————————————————————————————————————————————————————————
 
 // SetListingDomains 设置上架包 B 面域名覆盖；inheritBrand=true 表示切回继承品牌。
-// 复用 channel 的域名校验（domainutil）与探测（probeAll），行为一致。
+// 复用 channel 的域名校验（domainutil）与探测（probeAll），行为一致：独立配置可带落地页路径，
+// 网关下发时在完整 URL 上拼 palcode 与附加参数（见 buildLandingURL）。
 func (s *Service) SetListingDomains(ctx context.Context, id uint64, inheritBrand bool, inputs []domainutil.DomainInput) (*SetDomainsResult, error) {
 	l, err := s.repo.GetListing(ctx, id)
 	if err != nil {
@@ -459,7 +494,7 @@ func (s *Service) SetListingDomains(ctx context.Context, id uint64, inheritBrand
 		return &SetDomainsResult{Domains: eff}, nil
 	}
 
-	normalized, err := domainutil.Validate(inputs)
+	normalized, err := domainutil.ValidateLandingURLs(inputs)
 	if err != nil {
 		return nil, &Error{Code: http.StatusBadRequest, Message: "域名校验失败: " + err.Error()}
 	}
@@ -623,7 +658,7 @@ func (s *Service) RegisterListingDeviceToken(ctx context.Context, in RegisterLis
 		ListingID:     &lid,
 		BrandCode:     brandCode,
 		DeviceToken:   strings.TrimSpace(in.DeviceToken),
-		PalCode:       listing.PalCode, // 继承自参考渠道包，随 B 面 URL 传递（repo 已按 RefChannel 填充）
+		PalCode:       listingPalCode(listing), // 与 B 面 URL 同口径：WP 这类不带 palcode 的品牌记空
 		Platform:      platform,
 		LastGateMode:  gateMode,
 		LastGateAt:    &now,

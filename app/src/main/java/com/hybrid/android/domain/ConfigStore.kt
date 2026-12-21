@@ -47,7 +47,7 @@ class DomainListSelector(
         // ③ 编译期兜底
         val boot = store.readBootstrap()
         if (boot != null && boot.defaultDomains.isNotEmpty()) {
-            return finalize(DomainConfig(boot.defaultDomains, boot.probePath))
+            return finalize(DomainConfig(boot.defaultDomains, boot.probePath, extraQuery = boot.extraQuery))
         }
         return Selection(emptyList(), "/healthz")
     }
@@ -55,8 +55,9 @@ class DomainListSelector(
     private fun finalize(config: DomainConfig): Selection {
         // 顺序以 console 配置为准（主在队首），不再按 lastGood 重排——
         // 否则旧的 lastGood 会顶掉新设的主域名，导致「后台改主域名不生效」。
-        return Selection(config.domains, config.probePath)
+        return Selection(config.domains, config.probePath, config.extraQuery)
     }
 
-    data class Selection(val domains: List<String>, val probePath: String)
+    /** [extraQuery]：与域名清单同一来源的落地页附加参数（空 = 无）。 */
+    data class Selection(val domains: List<String>, val probePath: String, val extraQuery: String = "")
 }

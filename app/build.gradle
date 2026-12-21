@@ -33,21 +33,120 @@ if (file("google-services.json").exists()) {
 }
 
 // ============================================================================
+// adjust-tokens.json 只解析一次，供下面两个旁路块（BuildConfig 注入 / 短链 manifest 生成）共用。
+// ============================================================================
+def adjustCfg = file("adjust-tokens.json").exists()
+        ? new groovy.json.JsonSlurper().parse(file("adjust-tokens.json"))
+        : [:]
+
+// bpRawEvents 是否开启：toString().toBoolean() 同 hmsOverrides 的写法，既容忍 JSON 布尔也容忍字符串 "true"。
+def isBpRawEvents = { entry -> entry?.bpRawEvents != null && entry.bpRawEvents.toString().toBoolean() }
+
+// appsflyer-onelink.json（CLI 从 Console 渲染，已 gitignore，可能不存在 = 没有任何包配置）同样只解析一次，
+// 供下面 OneLink 短链 manifest 生成旁路块使用。格式：{ "<applicationId>": { "oneLinkHost": "xxx.onelink.me" } }
+def oneLinkCfg = file("appsflyer-onelink.json").exists()
+        ? new groovy.json.JsonSlurper().parse(file("appsflyer-onelink.json"))
+        : [:]
+
+// appsflyer-preinstall.json（CLI 从 Console 渲染，已 gitignore，可能不存在 = 没有开传音归因的渠道，ADR-0022）。
+// 格式：{ "<applicationId>": { "preinstallName": "shalltry_int" } }。服务端只对开了「传音归因」的渠道下发，
+// 供下面的 onVariants 旁路块给对应变体合并 meta-data AF_PRE_INSTALL_NAME。
+def afPreinstallCfg = file("appsflyer-preinstall.json").exists()
+        ? new groovy.json.JsonSlurper().parse(file("appsflyer-preinstall.json"))
+        : [:]
+
+// ============================================================================
 // Adjust 按 flavor 自动开关（对齐上面 FCM 的 feature gate，见 docs/admin/08-adjust.md §4.2 / ADR-0013）：
 //   adjust-tokens.json 里该 applicationId 有非空 appToken → 注入 BuildConfig，运行时真集成、发事件；
 //   不在（未在 Console 绑定 Adjust）→ token 留空，运行时 AdjustBootstrap 探测为空后全程 no-op。
 //   依赖恒在 classpath（同 firebase-messaging），仅靠 token 是否为空决定「集成/跳过」，零改码激活。
 // 自包含旁路块，不动 loadChannels/productFlavors 一行（护栏 ADR-0004）。
 // ============================================================================
-if (file("adjust-tokens.json").exists()) {
-    def adjustCfg = new groovy.json.JsonSlurper().parse(file("adjust-tokens.json"))
-    android.applicationVariants.all { variant ->
-        def entry = adjustCfg[variant.applicationId]
-        if (entry?.appToken) {
-            def events = groovy.json.JsonOutput.toJson(entry.events ?: [:])
-                    .replace('\\', '\\\\').replace('"', '\\"')
-            variant.buildConfigField "String", "ADJUST_APP_TOKEN", "\"${entry.appToken}\""
-            variant.buildConfigField "String", "ADJUST_EVENT_MAP", "\"${events}\""
+android.applicationVariants.all { variant ->
+    def entry = adjustCfg[variant.applicationId]
+    if (entry?.appToken) {
+        def events = groovy.json.JsonOutput.toJson(entry.events ?: [:])
+                .replace('\\', '\\\\').replace('"', '\\"')
+        variant.buildConfigField "String", "ADJUST_APP_TOKEN", "\"${entry.appToken}\""
+        variant.buildConfigField "String", "ADJUST_EVENT_MAP", "\"${events}\""
+        // BP 原始事件模式（编译期开关，见 docs/admin/08-adjust.md「BP 原始事件」）：
+        // entry.bpRawEvents 为 true 才开启；关闭时 AdjustBootstrap 走原有逻辑一字不改。
+        def bpRawEvents = isBpRawEvents(entry)
+        variant.buildConfigField "boolean", "ADJUST_BP_RAW_EVENTS", "${bpRawEvents}"
+        variant.buildConfigField "String", "ADJUST_DEEP_LINK_HOST", "\"${entry.deepLinkHost ?: ''}\""
+        // 传音商店渠道的 Adjust 默认跟踪链接（ADR-0022）：服务端只对传音渠道下发，其余渠道为空。
+        variant.buildConfigField "String", "ADJUST_DEFAULT_TRACKER", "\"${(entry.defaultTracker ?: '').toString().trim()}\""
+    }
+}
+
+// ============================================================================
+// Adjust BP 原始事件 · 短链 App Links intent-filter 按变体生成（评审修复，见
+// docs/admin/08-adjust.md「BP 原始事件」）：
+//   原先对**全部** flavor 都在主 AndroidManifest 里声明一个 autoVerify 的 https intent-filter
+//   （用 ${adjustDeepLinkHost} 占位符），未开启该模式的渠道包也会拿到占位 host
+//   「adjust-deeplink.invalid」，仍会触发系统 App Links 校验、出现在「默认打开」设置列表里，
+//   违反「关闭 = 现状」的护栏。
+//   改为：只对 adjust-tokens.json 中 bpRawEvents=true 且 deepLinkHost 非空的变体，生成一份只含
+//   该 intent-filter 的 overlay manifest（GenerateAppLinkManifestTask，类定义见文件末尾），
+//   通过 AGP 8.12 的 Sources.manifests.addGeneratedManifestFile 合并进最终清单；其余变体不注册
+//   任何任务、不生成任何文件，manifest 与关闭前完全一致。
+//   自包含旁路块，未动 loadChannels/productFlavors 一行（护栏 ADR-0004）。
+//
+// AppsFlyer OneLink · App Links intent-filter 按变体生成（见 docs/prd/AppsFlyer_OneLink_*、ADR-0020）：
+//   每个渠道包有独立的 OneLink 子域名（如 bpocmk70187.onelink.me），来自 appsflyer-onelink.json
+//   （键 = applicationId）。与上面 Adjust 完全同构：只对 oneLinkHost 非空（trim 后）的变体注册
+//   generate<Variant>OneLinkManifest 任务，生成一份只含 https autoVerify intent-filter 的 overlay
+//   manifest（不加 path 限制，点链接只拉回首页，不做页面路由）；未配置的变体不注册任何任务，
+//   manifest 与现在完全一致。包级 scheme（= applicationId）已在主 AndroidManifest 里声明，此处不涉及。
+//   同一变体 Adjust 与 OneLink 都配置时，两份 overlay 都会合并进最终清单（不冲突靠的是任务名不同：
+//   addGeneratedManifestFile 会把输出重定向到 generated/manifests/<任务名>/，下面设的 outputFile 路径不生效）。
+//   注意：Android 11 及以下对同一 App 的所有 autoVerify 域名是「全过或全不过」，两边的证书指纹都要登记（ADR-0021）。
+// ============================================================================
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def appId = variant.applicationId.get()
+
+        // --- Adjust BP 原始事件短链（任务名 / 输出目录保持不变）---
+        def entry = adjustCfg[appId]
+        def host = (entry?.deepLinkHost ?: "").toString().trim()
+        if (isBpRawEvents(entry) && !host.isEmpty()) {
+            def taskProvider = tasks.register(
+                    "generate${variant.name.capitalize()}AdjustDeepLinkManifest",
+                    GenerateAppLinkManifestTask
+            ) { t ->
+                t.host.set(host)
+                t.outputFile.set(layout.buildDirectory.file("generated/adjustDeepLink/${variant.name}/AndroidManifest.xml"))
+            }
+            variant.sources.manifests?.addGeneratedManifestFile(taskProvider) { it.outputFile }
+        }
+
+        // --- AppsFlyer OneLink App Links ---
+        def oneLinkHost = (oneLinkCfg[appId]?.oneLinkHost ?: "").toString().trim()
+        if (!oneLinkHost.isEmpty()) {
+            def oneLinkTask = tasks.register(
+                    "generate${variant.name.capitalize()}OneLinkManifest",
+                    GenerateAppLinkManifestTask
+            ) { t ->
+                t.host.set(oneLinkHost)
+                t.outputFile.set(layout.buildDirectory.file("generated/oneLink/${variant.name}/AndroidManifest.xml"))
+            }
+            variant.sources.manifests?.addGeneratedManifestFile(oneLinkTask) { it.outputFile }
+        }
+
+        // --- AppsFlyer 预装名称（传音商店，ADR-0022）---
+        // 只对 appsflyer-preinstall.json 里有该 applicationId 的变体生成一份只含
+        // <meta-data AF_PRE_INSTALL_NAME> 的 overlay manifest（传音《AF 渠道包接入》方式 1.1）；
+        // 其余变体不注册任务，manifest 与现在完全一致——传音标记绝不会混进其它商店的包。
+        def preinstallName = (afPreinstallCfg[appId]?.preinstallName ?: "").toString().trim()
+        if (!preinstallName.isEmpty()) {
+            def preinstallTask = tasks.register(
+                    "generate${variant.name.capitalize()}AfPreinstallManifest",
+                    GenerateAfPreinstallManifestTask
+            ) { t ->
+                t.preinstallName.set(preinstallName)
+                t.outputFile.set(layout.buildDirectory.file("generated/afPreinstall/${variant.name}/AndroidManifest.xml"))
+            }
+            variant.sources.manifests?.addGeneratedManifestFile(preinstallTask) { it.outputFile }
         }
     }
 }
@@ -62,8 +161,9 @@ if (localFile.exists()) {
 // 大渠道（品牌）配置：所有小渠道按所属品牌共享 域名 / deeplink scheme / 策略。
 //   - domain          首页加载域名
 //   - scheme          deeplink scheme（写入 manifest 占位符 + BuildConfig）
-//   - hms             该品牌是否整体集成 HMS / AppsFlyer OAID（仅 BP）。注意这不是唯一开关：
-//                     华为商店包（flavor 以 _hw 结尾）无论品牌都会注入，见下方 dependencies 块。
+//   - hms             该品牌是否整体集成 HMS / AppsFlyer OAID（仅 BP）。注意这只是**默认规则**的一半：
+//                     华为商店包（flavor 以 _hw 结尾）无论品牌都会注入；且后台可按渠道单独开关
+//                     （app/hms-channels.json 覆盖默认规则），见下方 dependencies 块。
 // 小渠道清单（包名 / PAL_CODE / 应用名）在 channels/<brand>.csv 中，一行一个。
 // 新增小渠道 = CSV 加一行 + 在 app/src/<flavor>/ 放置 icon 与 splash 资源。
 // ============================================================================
@@ -89,6 +189,23 @@ def loadChannels = { String brand ->
 }
 
 def allChannels = brandConfig.keySet().collectMany { loadChannels(it) }
+
+// ============================================================================
+// 华为 HMS / OAID 按渠道开关（自包含旁路块，不动 loadChannels/productFlavors 一行，护栏 ADR-0004）：
+//   app/hms-channels.json = { "<applicationId>": true|false }，由 CLI pull/build 从后台渲染
+//   （Console 的渠道配置里有「集成华为 HMS」开关）。存在该键 → 以其值为准；
+//   不存在（含文件缺失，如本地手工构建）→ 回落默认规则「品牌整体开 HMS 或 flavor 以 _hw 结尾」。
+// 为什么要按渠道：有「已上架华为商店但 flavor 不带 _hw 后缀」的老渠道（如 ap01018），
+// 光看名字推断不出来，会漏集成 OAID → 华为设备拿不到广告标识、AppsFlyer 归因丢事件。
+// ============================================================================
+def hmsOverrides = file("hms-channels.json").exists()
+        ? new groovy.json.JsonSlurper().parse(file("hms-channels.json"))
+        : [:]
+def needsHms = { ch ->
+    def override = hmsOverrides[ch.appId]
+    // toString().toBoolean()：JSON 里既容忍布尔 true 也容忍字符串 "true"（Boolean 本身没有 toBoolean()）。
+    override != null ? override.toString().toBoolean() : (brandConfig[ch.brand].hms || ch.name.endsWith("_hw"))
+}
 
 // 测试事件开关：打包时传 -PtestEvents=true 开启（默认关闭）。
 def enableTestEvents = (project.findProperty("testEvents") ?: "false").toString().toBoolean()
@@ -128,6 +245,12 @@ android {
         // 上面的 adjust-tokens.json 旁路块会在变体级覆盖（变体级 buildConfigField 优先于默认级）。
         buildConfigField "String", "ADJUST_APP_TOKEN", "\"\""
         buildConfigField "String", "ADJUST_EVENT_MAP", "\"{}\""
+        // BP 原始事件模式兜底默认（未开启的渠道保持这两个值）：保证字段对所有 flavor 都存在、
+        // 编译安全；上面的 adjust-tokens.json 旁路块会在变体级覆盖（变体级优先于默认级）。
+        buildConfigField "boolean", "ADJUST_BP_RAW_EVENTS", "false"
+        buildConfigField "String", "ADJUST_DEEP_LINK_HOST", "\"\""
+        // 传音默认 tracker 兜底（非传音 / 未绑定 Adjust 的渠道保持空 = 不 setDefaultTracker，ADR-0022）。
+        buildConfigField "String", "ADJUST_DEFAULT_TRACKER", "\"\""
     }
 
     flavorDimensions "channel"
@@ -172,6 +295,10 @@ android {
                 storePassword localProperties.get("KEYSTORE_PASSWORD")
                 keyAlias localProperties.get("KEY_ALIAS")
                 keyPassword localProperties.get("KEY_PASSWORD")
+                // 应用商店（OPPO/vivo/小米/华为）后台校验签名仍走 v1（解析 META-INF/*.RSA）。
+                // minSdk ≥ 24 时 AGP 默认关闭 v1，只出 v2，会被商店判「签名无效」，这里显式打开 v1+v2。
+                enableV1Signing true
+                enableV2Signing true
             }
         }
     }
@@ -260,12 +387,13 @@ dependencies {
 
     // OAID 采集（AppsFlyer）：华为设备无 GMS → 拿不到 GAID，AppsFlyer 将没有任何广告标识，
     // 事件即使发出去也无法归因（表现为后台「事件丢了」）。两类包需要：
-    //   1) 品牌本身要（BP，存量语义不变）；
-    //   2) 华为商店包（flavor 以 _hw 结尾 → applicationId 以 .hw 结尾）。商店维度是跨品牌的
-    //      （ADR-0009 商店后缀），AP/GP 同样会有华为包，故不能只按品牌开关。
+    //   1) 后台按渠道显式打开的（hms-channels.json，如上架华为商店却不带 _hw 后缀的老渠道）；
+    //   2) 未显式配置时的默认规则：品牌本身要（BP，存量语义不变），或华为商店包（flavor 以 _hw
+    //      结尾 → applicationId 以 .hw 结尾）。商店维度是跨品牌的（ADR-0009 商店后缀），
+    //      AP/GP 同样会有华为包，故不能只按品牌开关。判定见上方 needsHms 闭包。
     // com.appsflyer:oaid 体积较大（内含 MSA 移动安全联盟 SDK），仍按 flavor 注入、不全量铺开；
     // 对应的 keep 规则见 proguard-rules.pro 的 OAID 段。
-    allChannels.findAll { brandConfig[it.brand].hms || it.name.endsWith("_hw") }.each { ch ->
+    allChannels.findAll { needsHms(it) }.each { ch ->
         add("${ch.name}Implementation", libs.af.oaid)
         add("${ch.name}Implementation", libs.hms.ads.identifier)
     }
@@ -282,4 +410,62 @@ dependencies {
     debugImplementation libs.androidx.ui.tooling
     debugImplementation libs.androidx.ui.test.manifest
 
+}
+
+// ============================================================================
+// App Links intent-filter 生成任务（通用，配合上面 androidComponents.onVariants 旁路块使用，
+// Adjust BP 短链与 AppsFlyer OneLink 两处共用，见其注释）：只对配了 host 的变体注册，写一份只含
+// WebViewActivity 该 https autoVerify intent-filter 的 overlay manifest，由 AGP 合并进最终清单。
+// 用 @OutputFile 声明输出，保证增量构建正确（host 不变则任务 UP-TO-DATE）。
+// ============================================================================
+abstract class GenerateAppLinkManifestTask extends DefaultTask {
+    @Input
+    abstract Property<String> getHost()
+
+    @OutputFile
+    abstract RegularFileProperty getOutputFile()
+
+    @TaskAction
+    void generate() {
+        outputFile.get().asFile.text = """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity android:name=".WebViewActivity">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="${host.get()}" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
+"""
+    }
+}
+
+// ============================================================================
+// AppsFlyer 预装名称 manifest 生成任务（传音商店，ADR-0022，配合上面 onVariants 旁路块使用）：
+// 只对 appsflyer-preinstall.json 里有该包的变体注册，写一份只含 meta-data AF_PRE_INSTALL_NAME 的
+// overlay manifest，由 AGP 合并进最终清单。@Input/@OutputFile 保证增量构建正确。
+// ============================================================================
+abstract class GenerateAfPreinstallManifestTask extends DefaultTask {
+    @Input
+    abstract Property<String> getPreinstallName()
+
+    @OutputFile
+    abstract RegularFileProperty getOutputFile()
+
+    @TaskAction
+    void generate() {
+        outputFile.get().asFile.text = """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <meta-data
+            android:name="AF_PRE_INSTALL_NAME"
+            android:value="${preinstallName.get()}" />
+    </application>
+</manifest>
+"""
+    }
 }

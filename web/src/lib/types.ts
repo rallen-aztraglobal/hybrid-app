@@ -16,7 +16,7 @@
  * 生成 `src/lib/api/schema.d.ts` 替换本文件；当前手写以保证编译期类型安全。
  */
 
-export type BrandCode = 'ap' | 'bp' | 'gp';
+export type BrandCode = 'ap' | 'bp' | 'gp' | 'wp';
 
 export type ChannelStatus = 'enabled' | 'disabled' | 'archived';
 
@@ -37,6 +37,12 @@ export interface Brand {
   scheme: string;
   /** 是否集成 HMS/OAID（仅 bp） */
   hmsEnabled: boolean;
+  /**
+   * 是否走渠道 APK 产线（ADR-0017）。false = 只做上架包（wp）：渠道页、打包中心、
+   * 推送（品牌 FCM 只服务渠道设备）都不展示它；域名配置与上架包归属品牌仍包含它。
+   * 后端未下发时按 true 兜底（老后端行为不变）。
+   */
+  supportsChannels?: boolean;
   /** 后台 Tab 主题色（十六进制） */
   accentColor: string;
   /** 该品牌启用 + 停用的渠道总数（不含 archived） */
@@ -49,6 +55,11 @@ export interface Brand {
    * 前端用 BRAND_META 兜底（见 lib/brands.ts deriveApplicationId）。
    */
   packagePrefix?: string;
+  /**
+   * Adjust 短链 host（仅 bp 品牌使用）：只存 host，如 `link.bingoplus.com`，
+   * 不含 `https://` 或路径。空字符串 = 未配置。见 PUT /api/brands/:code/adjust。
+   */
+  adjustDeepLinkHost?: string;
 }
 
 /** 单条域名（品牌级或渠道级覆盖通用）。 */
@@ -108,6 +119,21 @@ export interface StoreUpdateInput {
   status?: Store['status'];
 }
 
+/**
+ * 签名 key 元信息（GET /api/signing-keys 元素）。部分早年上架商店的渠道当年用另一把
+ * keystore 签名（商店按包名绑定证书，换证书会导致商店拒收/用户无法覆盖安装），需保持
+ * 与商店登记证书一致，故按渠道选择签名 key。清单固定很短（目前 2 项），只读、无 CRUD。
+ * 默认项 `id === ''`、`isDefault: true`。
+ */
+export interface SigningKeyInfo {
+  id: string;
+  name: string;
+  /** 证书 SHA-1 指纹（冒号分隔十六进制，供表单/卡片展示辨识用，不参与业务逻辑）。 */
+  certSha1: string;
+  certSha256: string;
+  isDefault: boolean;
+}
+
 /** 小渠道（一个 Gradle product flavor）。对应后端 model.Channel。 */
 export interface Channel {
   /** 后端数字主键（字符串化）；mock 模式下为 `<brand>-<flavor>` */
@@ -129,6 +155,11 @@ export interface Channel {
   iconMasterUrl?: string;
   splashUrl?: string;
   remark?: string;
+  /**
+   * 线上版本号（人工备忘）：运营手工记录「当前已上线的版本」，包太多记不清上次发的是哪个版本。
+   * 仅记录/展示，不参与打包、不下发 APK。空/未设置 = 未记录。卡片正面可就地编辑。
+   */
+  liveVersion?: string;
   /** ADR-0008：该子渠道最近一次成功构建的 APK 下载地址（后端 latestApkUrl）。 */
   latestApkUrl?: string;
   updatedAt?: string;
@@ -136,6 +167,18 @@ export interface Channel {
   storeId?: string | number | null;
   /** 关联应用商店（后端下发的精简视图，供列表展示商店标签）。 */
   store?: { id: string | number; code: string; name: string } | null;
+  /**
+   * 签名 key ID（空/未设置 = 默认 key）。见 SigningKeyInfo 注释：仅早年少数已上架商店的渠道
+   * 需要设为非默认值，其余渠道保持空即可。选项来自 GET /api/signing-keys。
+   */
+  signingKey?: string;
+  /**
+   * 是否集成华为 HMS/OAID（AppsFlyer oaid + hms-ads-identifier 依赖）。
+   * 三态：undefined = 未显式配置，打包时按默认规则推断（品牌整体开 HMS，或 flavor 以 `_hw`
+   * 结尾的华为商店包，见 defaultHmsEnabled）；true/false = 该渠道显式指定，优先于默认规则。
+   * 华为设备无 GMS 拿不到 GAID，缺 OAID 会导致 AppsFlyer 归因丢事件——上架华为商店的包必须开。
+   */
+  hmsEnabled?: boolean;
   /**
    * Adjust App Token（08-adjust.md / ADR-0013）。空/未设置 = 该渠道未绑定 Adjust，
    * 打包时不集成、不发任何 Adjust 事件。非机密，随 APK 分发。
@@ -146,6 +189,33 @@ export interface Channel {
    * （`token,name,unique`，`unique` 列丢弃）得到。server 只存不解析（见 CLAUDE.md 跨层契约）。
    */
   adjustEvents?: Record<string, string>;
+  /**
+   * BP 原始事件开关（仅 bp 品牌可为 true）：false（默认）= 沿用现有逻辑，拦截站点接口响应后
+   * 上报 6 个事件；true = 走 BP 原始事件逻辑（H5 通过 `adjusth5event://` 自定义 scheme 触发、
+   * 原生统一上报，事件集为 14 个而非 6 个）。后端总是带出该字段（false 也带）。
+   */
+  adjustBpRawEvents: boolean;
+  /**
+   * AppsFlyer OneLink 子域名（如 `bpocmk001.onelink.me`），一个包一个。非空才会在该包注册 App Links，
+   * 改动需重新打包才生效。后端总是带出，空串 = 未配置。跨渠道唯一由服务端校验。
+   */
+  afOneLinkHost: string;
+  /**
+   * 落地页自定义附加参数（后端规范化后、不带前导 ?，如 `channel=fb&lang=en`）；空/缺省 = 无。
+   * 随运行时配置下发，APK 加载 `${域名URL}?palcode=X&<附加参数>`，保存即生效、无需重新打包。
+   */
+  extraQuery?: string;
+  /**
+   * Adjust 默认跟踪链接 token（ADR-0022）。**仅开了「传音归因」的渠道可填**，服务端校验；
+   * 空/缺省 = 不设置。改动需重新打包才生效。
+   */
+  adjustDefaultTracker?: string;
+  /**
+   * 是否打传音归因标记（AF 预装名 shalltry_int + Adjust 默认 tracker，ADR-0022 修订）。
+   * 三态：undefined = 未显式配置，按默认规则推断（应用商店为传音即开，见 defaultTranssionAttribution）；
+   * true/false = 该渠道显式指定，非传音商店的包也可以开，传音商店的包也可以关。改动需重新打包才生效。
+   */
+  transsionAttribution?: boolean;
 }
 
 /**
@@ -172,12 +242,42 @@ export interface ChannelInput {
   iconMasterDataUrl?: string;
   splashDataUrl?: string;
   remark?: string;
+  /** 线上版本号（人工备忘，见 Channel.liveVersion）；空字符串 = 清空/未记录。 */
+  liveVersion?: string;
   /** 应用商店主键（可空 = 无商店/默认）。 */
   storeId?: string | number | null;
+  /**
+   * 签名 key ID（见 Channel.signingKey 注释）。PUT 传空字符串 = 恢复默认 key；
+   * 不传（undefined）= 不改动。语义与 liveVersion 一致。
+   */
+  signingKey?: string;
+  /** 是否集成华为 HMS/OAID（见 Channel.hmsEnabled 注释）；表单总是提交显式布尔值。 */
+  hmsEnabled?: boolean;
   /** Adjust App Token；空字符串 = 不启用（见 Channel.adjustAppToken 注释）。 */
   adjustAppToken?: string;
   /** Adjust 事件映射 `{ name: token }`（见 Channel.adjustEvents 注释）。 */
   adjustEvents?: Record<string, string>;
+  /** BP 原始事件开关（见 Channel.adjustBpRawEvents 注释）；表单总是提交显式布尔值。 */
+  adjustBpRawEvents?: boolean;
+  /**
+   * AF OneLink 子域名（见 Channel.afOneLinkHost 注释）。更新时 undefined = 不改，"" = 清空；
+   * 表单提交总是带规范化后的值（含空串，否则清空不生效）。
+   */
+  afOneLinkHost?: string;
+  /**
+   * 落地页自定义附加参数（见 Channel.extraQuery），运营从 ? 开始手输。更新时 undefined = 不改，"" = 清空。
+   */
+  extraQuery?: string;
+  /**
+   * Adjust 默认跟踪链接 token（见 Channel.adjustDefaultTracker）。更新时 undefined = 不改，"" = 清空；
+   * 「传音归因」关着时表单总是提交 ""。
+   */
+  adjustDefaultTracker?: string;
+  /**
+   * 是否打传音归因标记（见 Channel.transsionAttribution）。表单总是提交显式布尔值；
+   * 更新时 undefined = 不改动。
+   */
+  transsionAttribution?: boolean;
 }
 
 /**
@@ -194,6 +294,8 @@ export interface BuildJob {
   flavors: string[];
   versionName: string;
   testEvents: boolean;
+  /** Android 开发者验证（包名注册）标识：非空 = 本次产物带 assets/adi-registration.properties。 */
+  adiRegistration?: string;
   status: BuildStatus;
   operator?: string;
   /** 每个 APK 一条产物（含下载地址）。 */
@@ -225,6 +327,8 @@ export interface BuildJobRequest {
   /** 可空：留空后端用默认名 */
   jobName?: string;
   testEvents: boolean;
+  /** 可空：Google 控制台「包名注册」给的账号标识，填了才往 APK 里放注册文件 */
+  adiRegistration?: string;
 }
 
 /** 一段构建日志（GET /api/build/jobs/:id/logs?after= 增量拉取）。 */
@@ -237,23 +341,148 @@ export interface BuildLogChunk {
   status: BuildStatus;
 }
 
+/**
+ * 登录态角色（10-rbac.md）：取代旧的 admin/operator/viewer 三档硬编码。
+ * builtin=true 仅超级管理员，拥有全部权限、不可编辑/删除。
+ */
+export interface AuthRole {
+  id: string;
+  name: string;
+  builtin: boolean;
+}
+
 /** 登录态用户。token = accessToken（请求头携带）。 */
 export interface AuthUser {
   username: string;
-  role: 'admin' | 'operator' | 'viewer';
+  role: AuthRole;
+  /** 该用户拥有的全部权限点 code（超级管理员返回完整 catalog code 列表）。 */
+  perms: string[];
+  /** 当前用户自身的数据范围（10-rbac.md）；后端灰度上线过程中可能暂缺。本轮仅持有以备后用。 */
+  scope?: RoleScope;
   /** access token（写入请求头 Authorization: Bearer） */
   token: string;
   /** refresh token（用于续期；本轮仅持有，未做自动刷新调度） */
   refreshToken?: string;
 }
 
-/** 后端登录端点返回体（auth.go tokenResp）。 */
+/**
+ * 数据范围（scope）在线上（wire）的原始形态：channelIds 是数字数组（uint64），
+ * 与其它「id 全部字符串化」的 UI 类型一样需要适配层转换（api.ts adaptScope）——
+ * 与 RoleScope（UI 清洗后形态，channelIds 为字符串）刻意区分，避免弱类型直接混用。
+ */
+export interface ScopeDTO {
+  allBrands: boolean;
+  brands: string[];
+  allChannels: boolean;
+  channelIds: number[];
+}
+
+/** 后端登录端点返回体（auth.go tokenResp，10-rbac.md 增补 role+perms+scope）。 */
 export interface LoginResponse {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
-  role: AuthUser['role'];
+  role: AuthRole;
+  perms: string[];
+  /** 数据权限（10-rbac.md「数据权限」节）；后端灰度上线过程中可能暂缺，前端按 FULL_ROLE_SCOPE 兜底。 */
+  scope?: ScopeDTO;
   username: string;
+}
+
+/** GET /api/auth/me 返回体（登录后刷新 role+perms，角色被改后无需重登即可生效）。 */
+export interface MeResponse {
+  username: string;
+  role: AuthRole;
+  perms: string[];
+  /** 数据权限（10-rbac.md「数据权限」节）；后端灰度上线过程中可能暂缺，前端按 FULL_ROLE_SCOPE 兜底。 */
+  scope?: ScopeDTO;
+}
+
+/**
+ * 角色数据范围（10-rbac.md「数据权限：角色可见的品牌/渠道范围(scope)」）。
+ * 权限点回答「能不能做这件事」，scope 回答「能对哪些数据做」，两者正交。
+ *
+ * `allBrands`/`allChannels` 是**动态标志位**而非枚举快照：为 true 时以后新增的品牌/渠道
+ * 自动纳入范围，不需要回头改角色；为 false 时才用 brands/channelIds 精确指定，
+ * 且新增的品牌/渠道**不会**自动被这类角色看到（安全默认，也是最容易被运营误解的点）。
+ */
+export interface RoleScope {
+  /** true = 全部品牌（含以后新增）；false 时看 brands。 */
+  allBrands: boolean;
+  /** allBrands=false 时生效的品牌白名单。 */
+  brands: BrandCode[];
+  /** true = 上述品牌范围内的全部渠道（含以后新增）；false 时看 channelIds。 */
+  allChannels: boolean;
+  /**
+   * allChannels=false 时生效的渠道白名单（Channel.id 字符串）。
+   * 品牌范围收窄后，所属品牌已不在 brands 内的 channelIds 会被后端自动忽略
+   * （EffectiveScope 求交语义），前端也按同样规则实时收窄勾选。
+   */
+  channelIds: string[];
+}
+
+/** 未指定/未拿到 scope 时的兜底：等价于「全部品牌 + 全部渠道」（builtin 超管的真实语义）。 */
+export const FULL_ROLE_SCOPE: RoleScope = { allBrands: true, brands: [], allChannels: true, channelIds: [] };
+
+// =========================================================================
+// RBAC：角色管理 + 权限点清单（10-rbac.md，唯一契约文档）
+// =========================================================================
+
+/** 权限点类型：route=路由权限（page:*，控制页面可见 + 读接口）；button=按钮权限（写接口 + 按钮显隐）。 */
+export type PermKind = 'route' | 'button';
+
+/** 单个权限点。 */
+export interface PermItem {
+  code: string;
+  label: string;
+  kind: PermKind;
+}
+
+/** 权限点分组（按模块，GET /api/perms/catalog 元素）。登录即可拉取，供角色管理渲染勾选树。 */
+export interface PermCatalogModule {
+  module: string;
+  label: string;
+  perms: PermItem[];
+}
+
+/** 角色（role 表 + role_permission 聚合视图，GET /api/roles 元素）。 */
+export interface Role {
+  id: string;
+  name: string;
+  description: string;
+  /** 内置角色（仅超级管理员）：拥有全部权限，不可编辑/删除，数据范围恒为「全部品牌/全部渠道」。 */
+  builtin: boolean;
+  permCodes: string[];
+  /** 挂在该角色下的用户数（删除前置校验：有用户挂载则后端 409）。 */
+  userCount: number;
+  /** 数据范围（10-rbac.md「数据权限」节）：该角色能操作哪些品牌/渠道的数据。 */
+  scope: RoleScope;
+}
+
+/** 新增/编辑角色入参（POST/PUT /api/roles）。 */
+export interface RoleInput {
+  name: string;
+  description: string;
+  permCodes: string[];
+  scope: RoleScope;
+}
+
+/** 后台用户（admin_user，GET /api/users 元素）。 */
+export interface AdminUser {
+  id: string;
+  username: string;
+  roleId: string;
+  roleName: string;
+  /** 所挂角色是否为内置超级管理员角色（列表展示用）。 */
+  builtinRole: boolean;
+  createdAt: string;
+}
+
+/** 新增用户入参（POST /api/users）。 */
+export interface AdminUserInput {
+  username: string;
+  password: string;
+  roleId: string;
 }
 
 /** 统一响应信封：{ code, message, data }（httpx.Envelope，成功 code=0）。 */
@@ -306,14 +535,33 @@ export interface PushStatus {
   brands: Record<BrandCode, boolean>;
 }
 
-/** 推送活动状态机。 */
-export type PushCampaignStatus = 'draft' | 'scheduled' | 'sending' | 'done' | 'failed';
+/** 推送活动状态机（paused / cancelled 仅定时任务会出现）。 */
+export type PushCampaignStatus = 'draft' | 'scheduled' | 'paused' | 'sending' | 'done' | 'failed' | 'cancelled';
+
+/**
+ * 定时/周期字段（渠道推送与上架包推送共用）。
+ * 周期任务（repeatEveryDays>0）本身从不直接发送：scheduledAt 表示「下次运行时间」，
+ * 每次触发由服务端克隆一条子活动（parentId 指回父任务）去发，子活动各自有状态与统计。
+ */
+export interface PushRepeatFields {
+  /** 0/缺省=单次，1=每天，N=每 N 天。 */
+  repeatEveryDays?: number;
+  /** 截止时刻（含），缺省=不限。 */
+  repeatEndAt?: string;
+  /** 最多执行次数，0/缺省=不限。 */
+  repeatMaxRuns?: number;
+  /** 已触发次数。 */
+  runCount?: number;
+  lastRunAt?: string;
+  /** 子活动：所属周期任务 id。 */
+  parentId?: string;
+}
 
 /**
  * 推送活动（对应后端 push_campaign 表）。
  * id 类型与 Channel 等保持一致（后端数字主键，前端字符串化）。
  */
-export interface PushCampaign {
+export interface PushCampaign extends PushRepeatFields {
   id: string;
   name: string;
   title: string;
@@ -408,6 +656,8 @@ export interface Listing {
   useBrandDomains: boolean;
   /** 参考渠道包的 PAL_CODE（运营手填，纯数字串），拼 B 面 /?palcode=。 */
   palCode?: string;
+  /** B 面链接自定义附加参数（后端规范化后、不带前导 ?），拼在 palcode 之后；空 = 无。 */
+  extraQuery?: string;
   /** AB 面总开关；打开前后端强制校验国家白名单非空（ADR-0014）。新建恒为 false。 */
   gateEnabled: boolean;
   /** AppsFlyer 账号级 Dev Key，可空 = 未接 AF */
@@ -444,6 +694,8 @@ export interface ListingInput {
   storeUrl: string;
   /** 参考渠道包的 PAL_CODE（运营手填，纯数字串），必填；拼 B 面 /?palcode=。 */
   palCode: string;
+  /** B 面链接自定义附加参数，运营从 ? 开始手输（如 ?channel=fb&lang=en）；空串 = 清空。 */
+  extraQuery: string;
   /** 新建时后端恒置 enabled，此字段仅编辑态下发。 */
   status: ListingStatus;
   /** B 面打开方式，internal 内开/external 外开；随基本信息一起提交，不属于网关规则。 */
@@ -522,7 +774,7 @@ export interface ListingCampaignInput {
  * 注意：后端**没有编辑草稿的端点**（只有创建/列表/发送三个），Console 前端据此把
  * 创建后的活动视为不可再改——如需调整内容只能放弃当前草稿、重新创建一条。
  */
-export interface ListingCampaign {
+export interface ListingCampaign extends PushRepeatFields {
   id: string;
   kind: 'listing';
   name: string;
@@ -533,12 +785,61 @@ export interface ListingCampaign {
   extraData?: Record<string, string>;
   listingIds: string[];
   status: PushCampaignStatus;
+  scheduledAt?: string;
   sentAt?: string;
   totalDevices: number;
   successCount: number;
   failureCount: number;
   createdBy?: string;
   createdAt: string;
+}
+
+// =========================================================================
+// 设备管理（GET /api/devices）：渠道包内 Android 设备注册流水，供归因/合规排查。
+// =========================================================================
+
+/** 单条设备记录（GET /api/devices 元素）。 */
+export interface ChannelDevice {
+  id: number;
+  deviceKey: string;
+  deviceName: string;
+  /** Google Advertising ID；用户关闭广告追踪或未回传时为空。 */
+  gaid?: string;
+  /** Adjust/AppsFlyer 侧的归因设备 id；未归因时为空。 */
+  adid?: string;
+  /** 华为/无 GMS 设备的 OAID；仅部分设备回传。 */
+  oaid?: string;
+  applicationId: string;
+  appName: string;
+  palCode: string;
+  brandCode: BrandCode;
+  /** ISO 注册时间。 */
+  createdAt: string;
+  /** ISO 最后活跃时间（最近一次上报，客户端 5 分钟节流；旧后端可能缺省）。 */
+  updatedAt?: string;
+}
+
+/** 设备列表信封（{items,total}，与 ListResult<T> 同构，单列一个类型便于语义清晰）。 */
+export interface DeviceListResult {
+  items: ChannelDevice[];
+  total: number;
+}
+
+/** 设备列表筛选 + 分页（GET /api/devices 查询参数）。from/to 为 YYYY-MM-DD。 */
+export interface DeviceFilter {
+  /** 渠道多选（applicationId 精确匹配，多个之间 OR）；空/缺省不限。请求时逗号拼接。 */
+  applicationIds?: string[];
+  /** 设备关键字：设备名 / deviceKey / GAID / ADID 模糊。 */
+  device?: string;
+  /** 包名关键字：applicationId 模糊。 */
+  packageName?: string;
+  from?: string;
+  to?: string;
+  /** 最后活跃时间（updatedAt）范围，YYYY-MM-DD，语义同 from/to。 */
+  activeFrom?: string;
+  activeTo?: string;
+  page: number;
+  pageSize: number;
 }
 
 /**
@@ -726,4 +1027,206 @@ export interface ListingAds {
    * 不在名单里的按钮地址，客户端根本不画按钮 —— 保存时服务端会直接报错。
    */
   webviewAllowlist?: string[];
+}
+
+// =========================================================================
+// 弹窗管理（docs/admin/12-popup.md，实现契约）
+// =========================================================================
+
+/** 位置码，直接用 PRD 编号字符串（客户端遇未知位置码忽略）。 */
+export type PopupPositionCode = 'P1' | 'P2' | 'P3' | 'P4' | 'P5' | 'P6' | 'P7' | 'P8';
+export type PopupStatus = 'active' | 'scheduled' | 'ended' | 'disabled';
+export type PopupUserType = 'all' | 'new' | 'old';
+export type PopupOpenMode = 'webview' | 'browser' | 'store';
+
+/** 位置开关（GET /api/popups/positions）。 */
+export interface PopupPosition {
+  code: PopupPositionCode;
+  name: string;
+  enabled: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+/** 素材卡片；带 id 的卡片编辑时原地更新（ID 不变，统计连续）。 */
+export interface PopupCard {
+  id?: number;
+  sort: number;
+  imageUrl: string;
+  linkUrl: string;
+  buttonText: string;
+  title: string;
+  description: string;
+}
+
+/** 弹窗（管理端收发）。时间为 RFC3339 带偏移；版本为 X.Y.Z 字符串（空 = 不限）。 */
+export interface Popup {
+  id: number;
+  name: string;
+  position: PopupPositionCode;
+  enabled: boolean;
+  priority: number;
+  startAt: string | null;
+  endAt: string | null;
+  brandCodes: BrandCode[];
+  appIds: string[];
+  minVersion: string;
+  maxVersion: string;
+  userType: PopupUserType;
+  countries: string[];
+  tabEnabled: boolean;
+  tabIconUrl: string;
+  tabText: string;
+  countdown: boolean;
+  maskClosable: boolean;
+  closable: boolean;
+  openMode: PopupOpenMode;
+  autoplaySeconds: number;
+  resumeGapMinutes: number;
+  badge: boolean;
+  cards: PopupCard[];
+  /** 服务端计算：disabled > ended > scheduled > active。 */
+  status: PopupStatus;
+  /** 所属位置开关回显：false 时提示「位置未开启 · 不下发」。 */
+  positionEnabled: boolean;
+  createdBy?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+/** 新建/更新入参：服务端计算的字段不提交。 */
+export type PopupInput = Omit<
+  Popup,
+  'id' | 'status' | 'positionEnabled' | 'createdBy' | 'createdAt' | 'updatedAt'
+>;
+
+export interface PopupListFilter {
+  position?: PopupPositionCode;
+  brand?: BrandCode;
+  status?: PopupStatus;
+  keyword?: string;
+}
+
+/** POST /api/popups/upload-image 返回。 */
+export interface PopupUploadResult {
+  url: string;
+  key: string;
+  width: number;
+  height: number;
+  size: number;
+}
+
+export interface PopupFilteredBreakdown {
+  frequency: number;
+  mutex: number;
+  targeting: number;
+  time: number;
+}
+
+export interface PopupCloseByMethod {
+  button: number;
+  mask: number;
+  back: number;
+}
+
+export interface PopupStatRates {
+  showRate: number;
+  ctr: number;
+  closeRate: number;
+  loadFailRate: number;
+  carouselDepth: number;
+  recoveryRate: number;
+  tabAbandonRate: number;
+  totalCtr: number;
+}
+
+export interface PopupCardStat {
+  cardId: number;
+  cardIndex: number;
+  imageUrl: string;
+  impressions: number;
+  clicks: number;
+  ctr: number;
+}
+
+export interface PopupDailyStat {
+  date: string;
+  trigger: number;
+  displays: number;
+  impressions: number;
+  clicks: number;
+}
+
+/** GET /api/popups/stats 的一行（按弹窗）。 */
+export interface PopupStatRow {
+  popupId: number;
+  name: string;
+  position: PopupPositionCode;
+  deleted: boolean;
+  trigger: number;
+  displays: number;
+  impressions: number;
+  /** Σ impression(card_index=0)，含便条重开；关闭率 / 轮播深度的分母。旧后端可能缺失。 */
+  displaysAll?: number;
+  clicks: number;
+  closes: number;
+  loadFails: number;
+  collapses: number;
+  tabImpressions: number;
+  tabClicks: number;
+  tabDismisses: number;
+  slides: number;
+  filtered: PopupFilteredBreakdown;
+  closeByMethod: PopupCloseByMethod;
+  rates: PopupStatRates;
+  cards: PopupCardStat[];
+  daily: PopupDailyStat[];
+}
+
+export interface PopupStatsQuery {
+  from?: string;
+  to?: string;
+  brand?: BrandCode;
+  appId?: string;
+  popupId?: number;
+  position?: PopupPositionCode;
+}
+
+/** GET /api/popups/runtime-preview：与 App 端 /api/app/popups 完全相同的 payload。 */
+export interface PopupRuntimePayload {
+  appId: string;
+  configVersion: string;
+  serverTime: number;
+  tzOffsetMinutes: number;
+  popups: {
+    id: number;
+    position: PopupPositionCode;
+    priority: number;
+    startAt: number;
+    endAt: number;
+    minVersionCode: number;
+    maxVersionCode: number;
+    userType: PopupUserType;
+    openMode: PopupOpenMode;
+    closable: boolean;
+    maskClosable: boolean;
+    countdown: boolean;
+    tabEnabled: boolean;
+    tabIconUrl: string;
+    tabText: string;
+    autoplaySeconds: number;
+    resumeGapMinutes: number;
+    badge: boolean;
+    cards: { id: number; imageUrl: string; linkUrl: string; buttonText: string; title: string; description: string }[];
+  }[];
+}
+
+/** GET /api/popups/stats 完整响应。 */
+export interface PopupStatsResult {
+  rows: PopupStatRow[];
+  /** 统计归日时区（如 Asia/Manila）；旧后端缺失。 */
+  tz?: string;
+  tzOffsetMinutes?: number;
+  from?: string;
+  to?: string;
 }

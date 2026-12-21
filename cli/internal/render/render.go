@@ -3,6 +3,7 @@
 //	channels/<brand>.csv                                  ← 字节级兼容重写
 //	app/src/channels/<brand>/<flavor>/res/...             ← 解压 res.zip
 //	app/src/channels/<brand>/<flavor>/assets/bootstrap.json ← 域名兜底 + 配置端点
+//	app/hms-channels.json                                 ← 各渠道是否集成华为 HMS/OAID
 //
 // 绝不修改 app/build.gradle 的任何机制；本包只生产它已经会读取的文件。
 package render
@@ -49,7 +50,12 @@ type Result struct {
 	ResSkipped       int // 无资源地址 / 跳过的 flavor 数
 	BootstrapCount   int
 	AdjustBoundCount int // 已绑定 Adjust App Token 并写入 adjust-tokens.json 的渠道数（ADR-0013）
+	OneLinkCount     int // 配置 AppsFlyer OneLink 并写入 appsflyer-onelink.json 的渠道数
+	HMSEnabledCount  int // 集成华为 HMS/OAID（hms-channels.json 中值为 true）的渠道数
 	Conflicts        []csvio.Conflict
+
+	// AFPreinstallCount 写入 appsflyer-preinstall.json 的渠道数（开了传音归因的渠道，ADR-0022）。
+	AFPreinstallCount int
 }
 
 // Pull 渲染单个品牌的 manifest 到本地文件。
@@ -115,6 +121,7 @@ func RenderManifest(ctx context.Context, r *repo.Repo, src api.ManifestSource, m
 			ConfigURL:      m.ConfigURL,
 			Palcode:        ch.PalCode,
 			DefaultDomains: ch.EffectiveDomains(m.BrandDomains),
+			ExtraQuery:     ch.ExtraQuery,
 		}
 		if err := writeBootstrap(r, m.Brand, ch.Flavor, bs, opt); err != nil {
 			return res, err
@@ -153,11 +160,35 @@ func RenderManifest(ctx context.Context, r *repo.Repo, src api.ManifestSource, m
 
 	// 4) 渲染 app/adjust-tokens.json（ADR-0013 §3）：只收录已绑定 Adjust App Token 的渠道，
 	//    键=applicationId（ADR-0009 派生值）。与 CSV/bootstrap.json 同一次 pull 落地。
-	boundCount, err := renderAdjustTokens(r, m.Brand, m.Channels, opt)
+	boundCount, err := renderAdjustTokens(r, m.Brand, m.AdjustDeepLinkHost, m.Channels, opt)
 	if err != nil {
 		return res, err
 	}
 	res.AdjustBoundCount = boundCount
+
+	// 4b) 渲染 app/appsflyer-onelink.json：只收录配置了 afOneLinkHost 的渠道，键=applicationId，
+	//     供 app/build.gradle 生成 OneLink App Links intent-filter。
+	oneLinkCount, err := renderOneLink(r, m.Brand, m.Channels, opt)
+	if err != nil {
+		return res, err
+	}
+	res.OneLinkCount = oneLinkCount
+
+	// 4c) 渲染 app/appsflyer-preinstall.json：只收录带 afPreinstallName 的渠道（服务端只对开了传音
+	//     归因的渠道下发），键=applicationId，供 app/build.gradle 合并 meta-data AF_PRE_INSTALL_NAME（ADR-0022）。
+	preinstallCount, err := renderAFPreinstall(r, m.Brand, m.Channels, opt)
+	if err != nil {
+		return res, err
+	}
+	res.AFPreinstallCount = preinstallCount
+
+	// 5) 渲染 app/hms-channels.json：本品牌全部渠道的「是否集成华为 HMS/OAID」权威表，
+	//    键=applicationId（ADR-0009 派生值）。缺失时 Gradle 回落旧默认规则，见 hms.go。
+	hmsCount, err := renderHMSChannels(r, m.Brand, m.HMSEnabled, m.Channels, opt)
+	if err != nil {
+		return res, err
+	}
+	res.HMSEnabledCount = hmsCount
 
 	return res, nil
 }

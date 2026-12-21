@@ -21,11 +21,12 @@ const (
 	StoreDisabled = "disabled"
 )
 
-// 账号角色枚举（RBAC）。
+// 账号角色枚举（旧字符串角色，RBAC 落地后仅供 seed.EnsureRBAC 做一次性存量回填用，
+// 鉴权已不再依赖它，见 internal/perm + internal/auth.RBAC + docs/admin/10-rbac.md）。
 const (
-	RoleAdmin    = "admin"    // 全部权限
-	RoleOperator = "operator" // 渠道/图标/域名写，构建
-	RoleViewer   = "viewer"   // 只读
+	RoleAdmin    = "admin"    // 全部权限 → 回填为「超级管理员」角色
+	RoleOperator = "operator" // 渠道/图标/域名写，构建 → 回填为「运营」角色
+	RoleViewer   = "viewer"   // 只读 → 回填为「只读」角色
 )
 
 // 域名健康状态枚举。
@@ -36,20 +37,34 @@ const (
 	HealthUnknown  = "unknown"
 )
 
-// Brand 大渠道（品牌）。code 全局唯一：ap/bp/gp。
+// Brand 大渠道（品牌）。code 全局唯一：ap/bp/gp/wp。
 // PackagePrefix 是 applicationId 的包前缀（ap→com.arenaplus / bp→com.bingoplus / gp→com.gamezone），
 // 渠道 applicationId 由 PackagePrefix + "." + flavor 派生（ADR-0009），不手填。
+//
+// SupportsChannels 区分品牌走哪条产线（ADR-0017）：
+//   - true（ap/bp/gp）：渠道 APK 产线，可建小渠道包（channels/*.csv + Gradle flavor）；
+//   - false（wp）：只做上架包（listing_app.brand_id 指向它、继承其品牌域名作 B 面），
+//     后端拒绝给它建渠道，Console 渠道页/打包中心也不展示它。
+//
+// 之所以要显式标记而非「看有没有渠道」：app/build.gradle 的 brandConfig 只登记了渠道产线的品牌，
+// 一旦有人给 wp 建了渠道、CLI 拉下来渲染进 channels/wp.csv，Gradle 会在 brandConfig[wp] 为 null 时报错。
 type Brand struct {
-	ID            uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
-	Code          string    `gorm:"column:code;type:varchar(16);not null;uniqueIndex" json:"code"`
-	Name          string    `gorm:"column:name;type:varchar(64);not null" json:"name"`
-	PackagePrefix string    `gorm:"column:package_prefix;type:varchar(128);not null;default:''" json:"packagePrefix"`
-	Scheme        string    `gorm:"column:scheme;type:varchar(32);not null" json:"scheme"`
-	HMSEnabled    bool      `gorm:"column:hms_enabled;not null;default:false" json:"hmsEnabled"`
-	AccentColor   string    `gorm:"column:accent_color;type:varchar(16)" json:"accentColor"`
-	Sort          int       `gorm:"column:sort;not null;default:0" json:"sort"`
-	CreatedAt     time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
-	UpdatedAt     time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
+	ID            uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	Code          string `gorm:"column:code;type:varchar(16);not null;uniqueIndex" json:"code"`
+	Name          string `gorm:"column:name;type:varchar(64);not null" json:"name"`
+	PackagePrefix string `gorm:"column:package_prefix;type:varchar(128);not null;default:''" json:"packagePrefix"`
+	Scheme        string `gorm:"column:scheme;type:varchar(32);not null" json:"scheme"`
+	HMSEnabled    bool   `gorm:"column:hms_enabled;not null;default:false" json:"hmsEnabled"`
+	// SupportsChannels 是否走渠道 APK 产线。默认 true：老库 AutoMigrate 加列后存量品牌自动为 true，
+	// 与升级前行为一致；只做上架包的品牌由 seed 置 false。
+	SupportsChannels bool   `gorm:"column:supports_channels;not null;default:true" json:"supportsChannels"`
+	AccentColor      string `gorm:"column:accent_color;type:varchar(16)" json:"accentColor"`
+	Sort             int    `gorm:"column:sort;not null;default:0" json:"sort"`
+	// AdjustDeepLinkHost 该品牌 Adjust 品牌短链的 host（如 link.bingoplus.com），只存 host，
+	// 不含 scheme/路径/端口。空串 = 未配置。NOT NULL DEFAULT ''，AutoMigrate 补列时存量品牌自然为空。
+	AdjustDeepLinkHost string    `gorm:"column:adjust_deeplink_host;type:varchar(128);not null;default:''" json:"adjustDeepLinkHost"`
+	CreatedAt          time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
+	UpdatedAt          time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
 
 	Domains  []BrandDomain `gorm:"foreignKey:BrandID;constraint:OnDelete:CASCADE" json:"domains,omitempty"`
 	Channels []Channel     `gorm:"foreignKey:BrandID" json:"-"`
@@ -92,7 +107,23 @@ type Channel struct {
 	IconSetURL      string `gorm:"column:icon_set_url;type:varchar(255)" json:"iconSetUrl"`
 	SplashURL       string `gorm:"column:splash_url;type:varchar(255)" json:"splashUrl"`
 	Remark          string `gorm:"column:remark;type:varchar(255)" json:"remark"`
-	CreatedBy       uint64 `gorm:"column:created_by" json:"createdBy"`
+	// LiveVersion 线上版本号：运营**人工维护**的「当前已上线版本」备忘（如 1.2.3）。包太多记不住上次
+	// 发的是哪个版本，故在后台记一笔。仅记录/展示：不参与打包（versionName 仍在打包中心填）、不下发 APK、
+	// 不进 CLI 渲染的 CSV。空串 = 未记录。NOT NULL DEFAULT ''，AutoMigrate 补列时存量行自然为空。
+	LiveVersion string `gorm:"column:live_version;type:varchar(32);not null;default:''" json:"liveVersion"`
+	// SigningKey 签名 key 注册表 ID（见 signing_key.go）：空串 = 默认 key（构建机 Gradle
+	// signingConfigs.release 那把，CN=bingo）；非空 = 该渠道需要用注册表里对应的另一把 keystore
+	// 重签（如历史上架渠道的 CN=empty-app）。构建机 runner 打包后据此用 apksigner 重签。
+	// DB 只存 ID，不存任何密钥材料（CLAUDE.md 护栏 4）。
+	SigningKey string `gorm:"column:signing_key;type:varchar(32);not null;default:''" json:"signingKey,omitempty"`
+	// HMSEnabled 该渠道是否集成华为 HMS/OAID（AppsFlyer oaid + hms-ads-identifier 依赖）。
+	// 三态指针，因为「渠道粒度」是后加的，而存量语义是品牌/商店粒度（见 DefaultHMSEnabled）：
+	//   nil   = 未显式配置 → 构建时回落默认规则（品牌整体开 HMS，或华为商店包 flavor 以 _hw 结尾）；
+	//   true  = 显式集成（如上架华为商店但 flavor 不带 _hw 后缀的老渠道，本次需求的由来）；
+	//   false = 显式不集成（即使品牌整体开着 HMS）。
+	// 指针保证 AutoMigrate 补列后存量行为 NULL，行为与加列前完全一致（不误关任何包的 HMS）。
+	HMSEnabled *bool  `gorm:"column:hms_enabled" json:"hmsEnabled,omitempty"`
+	CreatedBy  uint64 `gorm:"column:created_by" json:"createdBy"`
 
 	// StoreID 可选：渠道所属应用商店（华为/小米/Oppo 等）。非空时 flavor 形如 <base>_<store.Code>，
 	// applicationId 据此派生出点号分段（见 Brand.DeriveApplicationID）。
@@ -106,6 +137,34 @@ type Channel struct {
 	// AdjustAppToken 用指针：列允许 NULL，指针可原生对应 NULL/无值，避免历史行 NULL 的扫描问题。
 	AdjustAppToken *string      `gorm:"column:adjust_app_token;type:varchar(64)" json:"adjustAppToken,omitempty"`
 	AdjustEvents   AdjustEvents `gorm:"column:adjust_events;type:text" json:"adjustEvents,omitempty"`
+	// AdjustBpRawEvents：BP 原始事件开关（本渠道打包时走新的 Adjust 事件逻辑，ADR-0013 延伸）。
+	// 编译期 feature gate，沿 manifest → CLI → adjust-tokens.json → BuildConfig 与 adjustAppToken
+	// 同一条链路下发。只有所属品牌为 bp 才允许 true（见 service.CreateChannel/UpdateChannel 校验），
+	// 非 bp 恒为 false。JSON 不带 omitempty：false 也要显式带出，前端才能区分「未开」与「字段缺失」。
+	AdjustBpRawEvents bool `gorm:"column:adjust_bp_raw_events;not null;default:false" json:"adjustBpRawEvents"`
+	// AfOneLinkHost：本渠道在 AppsFlyer 后台的 OneLink 子域名（如 bpocmk001.onelink.me），一包一个、
+	// 跨渠道唯一（service 层校验，空串不参与唯一）。CLI 据此渲染 App Links intent-filter；
+	// 空串 = 未配置，该包不注册 App Links。只存规范化后的 host。JSON 不带 omitempty，空串也显式带出。
+	AfOneLinkHost string `gorm:"column:af_onelink_host;type:varchar(128);not null;default:''" json:"afOneLinkHost"`
+	// ExtraQuery：落地页自定义附加参数（选填），存规范化后的 query 串、不带前导 ?，如 "channel=fb&lang=en"。
+	// 与域名是否继承品牌无关，随 /api/app/config 运行时下发（兼随 manifest 烧进 bootstrap.json 兜底），
+	// APK 加载 ${域名URL}?palcode=X&<ExtraQuery>，改参数只需后台保存、不用重新打包。
+	// palcode 只能由 PalCode 字段提供，此处禁止出现。JSON 不带 omitempty，空串也显式带出。
+	ExtraQuery string `gorm:"column:extra_query;type:varchar(1024);not null;default:''" json:"extraQuery"`
+	// AdjustDefaultTracker：Adjust 默认跟踪链接（default tracker）的 token，运营在本渠道的 Adjust app 里
+	// 建好传音 tracker（网络 Transsion Holdings）后填入。**仅开启了传音归因的渠道可填**
+	// （service 层校验，见 ADR-0022 及其修订）：传音标记混进不该带的包会把那些安装算到传音头上。
+	// 沿 manifest → adjust-tokens.json → BuildConfig 下发，APK 在 initSdk 前 setDefaultTracker。
+	// 空串 = 不设置。JSON 不带 omitempty，空串也显式带出。
+	AdjustDefaultTracker string `gorm:"column:adjust_default_tracker;type:varchar(32);not null;default:''" json:"adjustDefaultTracker"`
+	// TranssionAttribution 该渠道是否打传音归因标记（AF 预装名 + Adjust 默认 tracker，ADR-0022 修订）。
+	// 三态指针，与 HMSEnabled 同理（渠道粒度是后加的，原判据是商店粒度，见 EffectiveTranssionAttribution）：
+	//   nil   = 未显式配置 → 回落默认规则（应用商店为传音即开）；
+	//   true  = 显式打开（非传音商店的包也可以，运营手动开）；
+	//   false = 显式关闭（即使是传音商店的包）。
+	// 指针保证 AutoMigrate 补列后存量行为 NULL，行为与加列前完全一致（不误关任何传音包）。
+	// JSON 不带 omitempty：null 也显式带出，前端据此区分「跟随默认」与「显式关闭」。
+	TranssionAttribution *bool `gorm:"column:transsion_attribution" json:"transsionAttribution"`
 
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 	UpdatedAt time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
@@ -118,6 +177,52 @@ type Channel struct {
 }
 
 func (Channel) TableName() string { return "channel" }
+
+// HuaweiStoreFlavorSuffix 华为商店包的 flavor 后缀（store.code = hw，见 ADR-0009 商店后缀）。
+const HuaweiStoreFlavorSuffix = "_hw"
+
+// DefaultHMSEnabled 是「渠道没有显式配置 HMS 时」的默认规则，与 app/build.gradle 加渠道级开关
+// 之前的存量判据完全一致：品牌整体开 HMS（bp），或该渠道是华为商店包（flavor 以 _hw 结尾）。
+func DefaultHMSEnabled(brandHMS bool, flavor string) bool {
+	return brandHMS || strings.HasSuffix(flavor, HuaweiStoreFlavorSuffix)
+}
+
+// EffectiveHMSEnabled 返回该渠道最终是否集成 HMS：显式配置优先，未配置则回落默认规则。
+// 这是下发给构建侧（manifest → app/hms-channels.json → build.gradle）的唯一权威值。
+func (c *Channel) EffectiveHMSEnabled(brandHMS bool) bool {
+	if c.HMSEnabled != nil {
+		return *c.HMSEnabled
+	}
+	return DefaultHMSEnabled(brandHMS, c.FlavorName)
+}
+
+// StoreCodeTranssion 传音商店（Palm Store：TECNO / Infinix / itel）的 store.code（ADR-0022）。
+const StoreCodeTranssion = "tr"
+
+// TranssionAFPreinstallName 传音在 AppsFlyer 的预装名称（传音《AF 渠道包接入》文档给定的固定值）。
+// 传音商店的包在 manifest 写 meta-data AF_PRE_INSTALL_NAME=该值，AF 才会把安装记为传音渠道。
+const TranssionAFPreinstallName = "shalltry_int"
+
+// IsTranssionStore 该渠道是否属于传音商店（需已 Preload Store）。商店建渠道后不可改（会改包名），
+// 所以它是「传音归因默认开不开」的稳定判据（见 EffectiveTranssionAttribution）。
+func (c *Channel) IsTranssionStore() bool {
+	return c.Store != nil && c.Store.Code == StoreCodeTranssion
+}
+
+// DefaultTranssionAttribution 是「渠道没有显式配置传音归因时」的默认规则，与加渠道级开关之前的
+// 判据完全一致：应用商店为传音（tr）即开，其它商店 / 未选商店不开。
+func DefaultTranssionAttribution(storeCode string) bool {
+	return storeCode == StoreCodeTranssion
+}
+
+// EffectiveTranssionAttribution 返回该渠道最终是否打传音归因标记（需已 Preload Store）：
+// 显式配置优先，未配置则回落默认规则。这是 manifest 下发两项传音标记的唯一权威判据。
+func (c *Channel) EffectiveTranssionAttribution() bool {
+	if c.TranssionAttribution != nil {
+		return *c.TranssionAttribution
+	}
+	return c.IsTranssionStore()
+}
 
 // ChannelDomain 小渠道级域名覆盖（use_brand_domains=false 时生效）。
 type ChannelDomain struct {
@@ -175,11 +280,16 @@ type BuildRecord struct {
 	Status      string     `gorm:"column:status;type:varchar(16);not null" json:"status"` // queued/running/success/failed
 	Operator    string     `gorm:"column:operator;type:varchar(64)" json:"operator"`
 	VersionName string     `gorm:"column:version_name;type:varchar(32)" json:"versionName"`
-	ApkURLs     string     `gorm:"column:apk_urls;type:text" json:"apkUrls"` // JSON 数组字符串（汇总，兼容旧字段）
+	ApkURLs     string     `gorm:"column:apk_urls;type:text" json:"apkUrls"`       // JSON 数组字符串（汇总，兼容旧字段）
 	Log         string     `gorm:"column:log;type:longtext" json:"log,omitempty"`  // 完整构建日志（runner 增量上报追加）
 	LogExcerpt  string     `gorm:"column:log_excerpt;type:text" json:"logExcerpt"` // 日志摘要（末段，列表展示用）
 	StartedAt   time.Time  `gorm:"column:started_at;autoCreateTime" json:"startedAt"`
 	FinishedAt  *time.Time `gorm:"column:finished_at" json:"finishedAt"`
+
+	// ADIRegistration Android 开发者验证（包名注册）的账号标识：打包中心选填。非空时构建机在打包前把它写入
+	// 本任务各 flavor 的 assets/adi-registration.properties（Google 据此 + 签名证书登记包名归属）；
+	// 空串 = 不带该文件。任务级而非渠道级：标识属于 Google 账号，同账号下各包名共用。
+	ADIRegistration string `gorm:"column:adi_registration;type:varchar(128);not null;default:''" json:"adiRegistration,omitempty"`
 
 	Artifacts []BuildArtifact `gorm:"foreignKey:BuildRecordID;constraint:OnDelete:CASCADE" json:"artifacts,omitempty"`
 }
@@ -199,16 +309,70 @@ type BuildArtifact struct {
 
 func (BuildArtifact) TableName() string { return "build_artifact" }
 
-// AdminUser 后台账号。
+// AdminUser 后台账号。RoleID 是 RBAC 落地后的鉴权依据（挂 Role）；
+// Role 字符串列保留但不再参与鉴权，仅 seed.EnsureRBAC 一次性回填 RoleID 时读取（见 ADR 与 10-rbac.md）。
 type AdminUser struct {
 	ID           uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
 	Username     string    `gorm:"column:username;type:varchar(64);not null;uniqueIndex" json:"username"`
 	PasswordHash string    `gorm:"column:password_hash;type:varchar(255);not null" json:"-"`
-	Role         string    `gorm:"column:role;type:varchar(16);not null;default:operator" json:"role"`
+	Role         string    `gorm:"column:role;type:varchar(16);not null;default:operator" json:"-"`
+	RoleID       uint64    `gorm:"column:role_id;not null;default:0;index" json:"roleId"`
 	CreatedAt    time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
 }
 
 func (AdminUser) TableName() string { return "admin_user" }
+
+// Role RBAC 角色：一组权限点 + 一个数据范围（可见哪些品牌/渠道）。超级管理员角色内置
+// （Builtin=true），拥有全部权限与全部数据范围、不可编辑/删除（鉴权解析时对 builtin 角色恒等取
+// perm.AllCodes() + 全量 scope，不依赖 role_permission/role_brand/role_channel 落库，
+// 见 internal/auth.RBAC）。
+//
+// ScopeAllBrands/ScopeAllChannels 是数据权限（docs/admin/10-rbac.md「数据权限」节）：默认 true
+// （全部，含以后新建的品牌/渠道，是「标志位」而不是当前存量的快照）；false 时分别按 role_brand/
+// role_channel 关联表生效，且渠道范围与品牌范围求交（见 auth.RBAC.RoleEffectiveScope）。
+// 默认 true 保证「已有角色默认全部范围，不改变现状行为」——迁移只加列、AutoMigrate 同理。
+type Role struct {
+	ID               uint64    `gorm:"primaryKey;autoIncrement" json:"id"`
+	Name             string    `gorm:"column:name;type:varchar(64);not null;uniqueIndex" json:"name"`
+	Description      string    `gorm:"column:description;type:varchar(255)" json:"description"`
+	Builtin          bool      `gorm:"column:builtin;not null;default:false" json:"builtin"`
+	ScopeAllBrands   bool      `gorm:"column:scope_all_brands;not null;default:true" json:"scopeAllBrands"`
+	ScopeAllChannels bool      `gorm:"column:scope_all_channels;not null;default:true" json:"scopeAllChannels"`
+	CreatedAt        time.Time `gorm:"column:created_at;autoCreateTime" json:"createdAt"`
+	UpdatedAt        time.Time `gorm:"column:updated_at;autoUpdateTime" json:"updatedAt"`
+}
+
+func (Role) TableName() string { return "role" }
+
+// RolePermission 角色-权限点关联。(role_id, perm_code) 联合唯一。
+type RolePermission struct {
+	ID       uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	RoleID   uint64 `gorm:"column:role_id;not null;uniqueIndex:uk_role_perm" json:"roleId"`
+	PermCode string `gorm:"column:perm_code;type:varchar(64);not null;uniqueIndex:uk_role_perm" json:"permCode"`
+}
+
+func (RolePermission) TableName() string { return "role_permission" }
+
+// RoleBrand 角色-品牌数据范围关联。仅当 role.scope_all_brands=false 时生效
+// （见 Role 与 auth.RBAC.RoleEffectiveScope 注释）。(role_id, brand_code) 联合唯一。
+type RoleBrand struct {
+	ID        uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	RoleID    uint64 `gorm:"column:role_id;not null;uniqueIndex:uk_role_brand" json:"roleId"`
+	BrandCode string `gorm:"column:brand_code;type:varchar(16);not null;uniqueIndex:uk_role_brand" json:"brandCode"`
+}
+
+func (RoleBrand) TableName() string { return "role_brand" }
+
+// RoleChannel 角色-渠道数据范围关联。仅当 role.scope_all_channels=false 时生效；
+// 有效范围计算时还会与品牌范围求交（品牌范围收窄后，这里勾选的渠道若不在允许品牌内会自动失效，
+// 不需要额外清理这张表，见 auth.RBAC.RoleEffectiveScope）。(role_id, channel_id) 联合唯一。
+type RoleChannel struct {
+	ID        uint64 `gorm:"primaryKey;autoIncrement" json:"id"`
+	RoleID    uint64 `gorm:"column:role_id;not null;uniqueIndex:uk_role_channel" json:"roleId"`
+	ChannelID uint64 `gorm:"column:channel_id;not null;uniqueIndex:uk_role_channel" json:"channelId"`
+}
+
+func (RoleChannel) TableName() string { return "role_channel" }
 
 // AuditLog 审计日志。Detail 用 JSON 字符串。
 type AuditLog struct {
@@ -233,6 +397,10 @@ func AllModels() []any {
 		&DomainHealth{},
 		&BuildRecord{},
 		&BuildArtifact{},
+		&Role{},
+		&RolePermission{},
+		&RoleBrand{},
+		&RoleChannel{},
 		&AdminUser{},
 		&AuditLog{},
 		// 推送功能（ADR-0012）
@@ -245,5 +413,13 @@ func AllModels() []any {
 		&ListingDomain{},
 		&ListingGate{},
 		&ListingGateLog{},
+		// 渠道设备上报
+		&ChannelDevice{},
+		// 马甲包弹窗模块（ADR-0019）
+		&Popup{},
+		&PopupCard{},
+		&PopupPosition{},
+		&PopupStatDaily{},
+		&PopupEventBatch{},
 	}
 }

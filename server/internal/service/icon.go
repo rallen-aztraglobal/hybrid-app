@@ -7,6 +7,8 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"strings"
+	"time"
 
 	"github.com/hybrid-app/server/internal/icon"
 )
@@ -96,7 +98,8 @@ func (s *Service) UploadIcon(ctx context.Context, channelID uint64, r io.Reader,
 		return nil, err
 	}
 
-	// 更新渠道记录。
+	// 更新渠道记录（主图 key 固定，加版本参数防浏览器缓存旧图）。
+	masterURL = cacheBust(masterURL)
 	if err := s.repo.UpdateChannelFields(ctx, ch.ID, map[string]any{
 		"icon_master_url": masterURL,
 		"icon_set_url":    zipURL,
@@ -108,6 +111,7 @@ func (s *Service) UploadIcon(ctx context.Context, channelID uint64, r io.Reader,
 }
 
 // UploadSplash 接收 splash 源图，转码为 drawable/splash_fullscreen.png 存储并更新渠道。
+// 同时把新 splash 并进 res.zip（CLI/构建机只从 res.zip 取资源，不更新 zip 打出来的包仍是旧启动图）。
 func (s *Service) UploadSplash(ctx context.Context, channelID uint64, r io.Reader) (string, error) {
 	ch, err := s.repo.GetChannel(ctx, channelID)
 	if err != nil {
@@ -122,10 +126,58 @@ func (s *Service) UploadSplash(ctx context.Context, channelID uint64, r io.Reade
 	if err != nil {
 		return "", err
 	}
-	if err := s.repo.UpdateChannelFields(ctx, ch.ID, map[string]any{"splash_url": url}); err != nil {
+
+	// 在当前 res.zip（可能是种子导入的 icons/<appId>/res.zip）基础上替换 splash 条目，写回渠道 zip。
+	zipBytes, err := icon.ReplaceInZip(s.loadCurrentResZip(ctx, ch.ID, ch.ApplicationID, ch.IconSetURL), gf)
+	if err != nil {
+		return "", err
+	}
+	zipKey := fmt.Sprintf("channels/%d/res.zip", ch.ID)
+	zipURL, err := s.storage.Put(ctx, zipKey, bytes.NewReader(zipBytes), int64(len(zipBytes)), "application/zip")
+	if err != nil {
+		return "", err
+	}
+
+	url = cacheBust(url)
+	if err := s.repo.UpdateChannelFields(ctx, ch.ID, map[string]any{
+		"splash_url":   url,
+		"icon_set_url": zipURL,
+	}); err != nil {
 		return "", err
 	}
 	return url, nil
+}
+
+// loadCurrentResZip 读取渠道当前 icon_set_url 指向的 res.zip（渠道自己的或种子导入的），读不到返回 nil。
+func (s *Service) loadCurrentResZip(ctx context.Context, channelID uint64, appID, iconSetURL string) []byte {
+	cur := strings.SplitN(iconSetURL, "?", 2)[0]
+	if cur == "" {
+		return nil
+	}
+	for _, key := range []string{
+		fmt.Sprintf("channels/%d/res.zip", channelID),
+		"icons/" + appID + "/res.zip", // 与 seed.resZipKey 一致
+	} {
+		if s.storage.PublicURL(key) != cur {
+			continue
+		}
+		rc, err := s.storage.Get(ctx, key)
+		if err != nil {
+			return nil
+		}
+		defer rc.Close()
+		data, err := io.ReadAll(rc)
+		if err != nil {
+			return nil
+		}
+		return data
+	}
+	return nil
+}
+
+// cacheBust 给固定 key 的图片 URL 加版本参数：同 key 覆盖写时 URL 不变，浏览器会一直显示缓存的旧图。
+func cacheBust(url string) string {
+	return fmt.Sprintf("%s?v=%d", strings.SplitN(url, "?", 2)[0], time.Now().UnixMilli())
 }
 
 // ResZip 返回某渠道 res.zip 的内容（CLI 下载用）。优先返回已生成的 zip。

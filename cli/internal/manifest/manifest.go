@@ -7,6 +7,8 @@
 // 在 server 落地之前，CLI 先在此独立维护一份；server 建成后可将本包提升为共享包。
 package manifest
 
+import "strings"
+
 // Manifest 是 `GET /api/build/manifest?brand=ap` 的响应主体（data 字段）。
 //
 // 一次拉全某品牌的全部启用渠道 + 域名 + PAL_CODE + 资源 zip 地址，
@@ -21,6 +23,14 @@ type Manifest struct {
 	ConfigURL string `json:"configUrl"`
 	// BrandDomains 品牌级默认域名清单 [主, 备用1..3]，作为继承渠道的兜底来源。
 	BrandDomains []string `json:"brandDomains"`
+	// HMSEnabled 该品牌是否整体集成华为 HMS/OAID（bp=true，ap/gp=false）。
+	// 仅作渠道级 HMSEnabled 缺失（老后端不下发）时的回落依据，见 Channel.EffectiveHMS。
+	HMSEnabled bool `json:"hmsEnabled"`
+	// AdjustDeepLinkHost Adjust 深度链接域名（品牌级，如 "link.bingoplus.com"），
+	// ADR-0018「BP 原始事件」：仅当渠道 AdjustBpRawEvents=true 时才随该渠道写入
+	// adjust-tokens.json 的 deepLinkHost（见 renderAdjustTokens）；非 bpRaw 渠道即使
+	// 品牌配了此值也不写。空串 = 未配置（老后端不下发时同样为空，不报错）。
+	AdjustDeepLinkHost string `json:"adjustDeepLinkHost,omitempty"`
 	// Channels 该品牌下全部启用的小渠道。
 	Channels []Channel `json:"channels"`
 	// ConfigVersion 后台配置版本号，便于漂移检测与日志。
@@ -55,6 +65,55 @@ type Channel struct {
 	// （token,name,unique）」得到（unique 列已在后台丢弃）。CLI 不再解析，原样透传进
 	// adjust-tokens.json 的 events 字段。AdjustAppToken 为空时该字段无意义（可为空）。
 	AdjustEvents map[string]string `json:"adjustEvents,omitempty"`
+	// SigningKey 该渠道应使用的签名 key ID（ADR-0016）。空串 = 默认 key（Gradle
+	// signingConfigs.release 直接出包，不重签）；非空则是构建机本地「签名 key 注册表」
+	// （internal/signing）里的一个 ID，如 "emptyapp"——用于一批已上架商店、当年用另一把
+	// key 签名、商店按包名绑定证书不可更换的老渠道。Gradle 逻辑不动（护栏 #1）：runner 在
+	// assemble 成功后、投递产物前，用 apksigner 按此 ID 对该渠道的 APK 重签（v1+v2）。
+	// 密钥材料本身（keystore/口令）不随 manifest 下发，只在构建机注册表里，绝不上传/回传。
+	SigningKey string `json:"signingKey,omitempty"`
+	// HMSEnabled 该渠道是否集成华为 HMS/OAID（AppsFlyer oaid + hms-ads-identifier）。
+	// 后端下发的是已解析的有效值（Console 显式配置优先，否则回落默认规则）。
+	// 指针：null = 老后端未下发该字段，此时 CLI 用 EffectiveHMS 回落同一套默认规则，
+	// 绝不把它当 false——否则 bp/_hw 包会静默丢掉 OAID 采集。
+	HMSEnabled *bool `json:"hmsEnabled,omitempty"`
+	// AdjustBpRawEvents 是否为该渠道开启「BP 原始事件」逻辑（ADR-0018，
+	// Console「BP 原始事件」开关）。缺失/false = 沿用现有事件逻辑。仅当为 true 时，
+	// renderAdjustTokens 才会在 adjust-tokens.json 对应条目写出 bpRawEvents/deepLinkHost，
+	// app/build.gradle 的 Adjust 旁路块据此向 BuildConfig 与 manifestPlaceholder 注入取值。
+	AdjustBpRawEvents bool `json:"adjustBpRawEvents,omitempty"`
+	// AfOneLinkHost 该渠道在 AppsFlyer 后台的 OneLink 子域名（如 "bpocmk70187.onelink.me"），
+	// 服务端已规范化（小写、纯 host）。空串 = 未配置，CLI 渲染 appsflyer-onelink.json 时跳过
+	// 此渠道（该包不生成 OneLink App Links intent-filter）。
+	AfOneLinkHost string `json:"afOneLinkHost,omitempty"`
+	// ExtraQuery 落地页自定义附加参数（服务端已规范化的 query 串、无前导 ?；空 = 无）。
+	// 写进 bootstrap.json 作首启兜底，运行时以 /api/app/config 下发的值为准。
+	ExtraQuery string `json:"extraQuery,omitempty"`
+	// AdjustDefaultTracker 传音归因渠道的 Adjust 默认跟踪链接 token（ADR-0022）。服务端只对
+	// 开了「传音归因」的渠道下发（未显式配置时商店为传音即开），其它渠道恒为空。renderAdjustTokens 把它写进 adjust-tokens.json
+	// 对应条目的 defaultTracker（仅当该渠道已绑定 App Token）。
+	AdjustDefaultTracker string `json:"adjustDefaultTracker,omitempty"`
+	// AfPreinstallName AppsFlyer 预装名称（传音固定 shalltry_int，ADR-0022）。服务端只对开了传音归因的
+	// 渠道下发；renderAFPreinstall 据此渲染 app/appsflyer-preinstall.json。与 Adjust 是否绑定无关。
+	AfPreinstallName string `json:"afPreinstallName,omitempty"`
+}
+
+// AFPreinstallEntry 是 app/appsflyer-preinstall.json 中单个 applicationId 对应的配置（ADR-0022）。
+//
+// 键用 applicationId（ADR-0009 唯一标识）；app/build.gradle 按 variant.applicationId 查表，
+// 读 preinstallName 为对应变体合并 meta-data AF_PRE_INSTALL_NAME。字段名 preinstallName 是与
+// Android 侧约定的契约，不可改名。
+type AFPreinstallEntry struct {
+	PreinstallName string `json:"preinstallName"`
+}
+
+// OneLinkEntry 是 app/appsflyer-onelink.json 中单个 applicationId 对应的 OneLink 配置。
+//
+// 键用 applicationId（ADR-0009 唯一标识）；app/build.gradle 按 variant.applicationId 查表，
+// 读 oneLinkHost 为对应变体生成 App Links intent-filter。字段名 oneLinkHost 是与 Android
+// 侧约定的契约，不可改名。
+type OneLinkEntry struct {
+	OneLinkHost string `json:"oneLinkHost"`
 }
 
 // AdjustTokenEntry 是 app/adjust-tokens.json 中单个 applicationId 对应的 Adjust 配置
@@ -66,6 +125,35 @@ type Channel struct {
 type AdjustTokenEntry struct {
 	AppToken string            `json:"appToken"`
 	Events   map[string]string `json:"events"`
+	// BpRawEvents 是否为该渠道启用「BP 原始事件」逻辑（Console 开关，ADR-0018）。
+	// omitempty：仅当渠道 AdjustBpRawEvents=true 时才写出该键，false 不写——
+	// app/build.gradle 按「键是否存在」而非「值是否为 false」门控，与 appToken 整体
+	// 收录规则同构（缺键 = 默认关闭该旁支）。消费方：app/build.gradle 的 Adjust 旁路块，
+	// 读 entry.bpRawEvents 注入 BuildConfig（如 ADJUST_BP_RAW_EVENTS）。
+	BpRawEvents bool `json:"bpRawEvents,omitempty"`
+	// DeepLinkHost Adjust 深度链接域名，仅当 BpRawEvents=true 且品牌级
+	// Manifest.AdjustDeepLinkHost 非空时才写出（omitempty）。消费方：app/build.gradle
+	// 的 Adjust 旁路块，读 entry.deepLinkHost 注入 BuildConfig 与 manifestPlaceholder
+	// （用于 App Link / Adjust deep link intent-filter 的 host）。
+	DeepLinkHost string `json:"deepLinkHost,omitempty"`
+	// DefaultTracker 传音归因渠道的 Adjust 默认跟踪链接 token（ADR-0022），omitempty：
+	// 未开传音归因或未填时不写出。消费方：app/build.gradle 的 Adjust 旁路块，读
+	// entry.defaultTracker 注入 BuildConfig.ADJUST_DEFAULT_TRACKER，AdjustBootstrap 在
+	// initSdk 前 setDefaultTracker。
+	DefaultTracker string `json:"defaultTracker,omitempty"`
+}
+
+// HuaweiStoreFlavorSuffix 华为商店包的 flavor 后缀（store.code = hw）。
+const HuaweiStoreFlavorSuffix = "_hw"
+
+// EffectiveHMS 返回该渠道是否集成华为 HMS/OAID。
+// 后端已下发有效值时直接采用；未下发（老后端）则回落到与 app/build.gradle 加渠道级开关之前
+// 完全一致的默认规则：品牌整体开 HMS（bp），或该渠道是华为商店包（flavor 以 _hw 结尾）。
+func (c Channel) EffectiveHMS(brandHMS bool) bool {
+	if c.HMSEnabled != nil {
+		return *c.HMSEnabled
+	}
+	return brandHMS || strings.HasSuffix(c.Flavor, HuaweiStoreFlavorSuffix)
 }
 
 // EffectiveDomains 返回该渠道实际生效的域名清单：
@@ -92,6 +180,9 @@ type Bootstrap struct {
 	ConfigURL      string   `json:"configUrl"`
 	Palcode        string   `json:"palcode"`
 	DefaultDomains []string `json:"defaultDomains"`
+	// ExtraQuery 落地页自定义附加参数（首启兜底；运行时以 /api/app/config 为准）。空则不写，
+	// 保持未配置渠道的 bootstrap.json 字节不变。
+	ExtraQuery string `json:"extraQuery,omitempty"`
 }
 
 // AppConfig 是 `GET /api/app/config?appId=` 的响应（APK 公开消费，ADR-0009 解析键改 appId）。
@@ -145,6 +236,9 @@ type BuildJob struct {
 	VersionName string `json:"versionName"`
 	// TaskName 任务展示名（可空；ADR-0008 默认 <品牌code>-<versionName>-<时间>）。
 	TaskName string `json:"taskName,omitempty"`
+	// ADIRegistration Android 开发者验证（包名注册）标识（可空）。非空时 runner 打包前写入各 flavor 的
+	// assets/adi-registration.properties；空则清掉工作区里上次任务的残留（见 render.SyncADIRegistration）。
+	ADIRegistration string `json:"adiRegistration,omitempty"`
 }
 
 // JobStatusUpdate 是 `POST /api/build/jobs/{id}/status` 的请求体。
