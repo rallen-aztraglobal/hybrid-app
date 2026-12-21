@@ -55,16 +55,19 @@ BUILT-IN KEYPAD
 The number pad is part of the app, not the system keyboard — so the layout never jumps
 around, the keys are large, and nothing but digits can get in.
 
-NO ADS. NO SIGN-UP. WORKS OFFLINE.
+NO SIGN-UP. CONVERSIONS WORK OFFLINE.
 
-There are no adverts, no accounts and no in-app purchases. Everything is computed on
-your phone, so it works with no connection at all.
+There are no accounts and no in-app purchases. Every conversion is computed on your
+phone, so the converter keeps working with no connection at all. The app is free and
+supported by adverts; those need a connection, so offline you simply see none.
 
 PRIVACY
 
 UnitShift does not ask for your name, email or phone number, and requests no camera,
 microphone, location or contacts permission. The numbers you type are never saved.
-See the privacy policy for the full detail.
+Adverts are served by Google AdMob, which uses your device's advertising ID — you can
+reset it or turn off ad personalisation in Android Settings. See the privacy policy
+for the full detail.
 ```
 
 ## 分类与标签
@@ -74,7 +77,7 @@ See the privacy policy for the full detail.
 | 应用/游戏 | **应用** |
 | 类别 | Tools |
 | 标签 | Tools · Utilities · Productivity · Calculator · Offline |
-| 内含广告 | **否** |
+| 内含广告 | **是** |
 | 应用内购买 | **否** |
 
 ## 联系方式
@@ -93,8 +96,12 @@ See the privacy policy for the full detail.
 
 ## 写文案时守住的两条
 
-1. **不写做不到的事。** 没有汇率、没有历史记录、没有自定义单位、没有小组件，
-   就一句都不提。汇率尤其别写 —— 那需要联网取价，而这个包是纯离线的。
+1. **不写做不到的事，也不写已经不成立的事。** 没有汇率、没有历史记录、没有自定义单位、
+   没有小组件，就一句都不提。汇率尤其别写 —— 那需要联网取价。
+   **「无广告」这句从 1.0.0+5 起不能再写**：那一版起包里是真的有 AdMob 的
+   （`google_mobile_ads`，三个位）。商店描述说没广告而包里有，Play 按
+   Deceptive Behavior 处理，是下架级别的。换包时**连带检查**
+   `PLAY_CONSOLE_FORM_ANSWERS.md` 的「内含广告」和隐私政策里的同类表述。
 2. **文案里报出来的数都能对上。** `1 in = 0.0254 m` / `1 lb = 0.45359237 kg` /
    `1 mile = 1609.344 m` / 美制加仑 3.785 L / 英制 4.546 L —— 全部在
    `test/logic/catalog_test.dart` 里对着**权威定义值**验过（不是拿代码自己的结果对自己）。

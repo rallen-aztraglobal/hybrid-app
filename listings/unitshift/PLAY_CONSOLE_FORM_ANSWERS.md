@@ -10,7 +10,7 @@
 | 这是应用还是游戏 | 应用 |
 | 类别 | Tools |
 | 免费或付费 | 免费 |
-| 内含广告 | 否 |
+| 内含广告 | **是** |
 | 应用内购买 | 否 |
 
 ## 内容分级问卷（IARC）
@@ -38,14 +38,14 @@
 | --- | --- |
 | 目标年龄段 | 13-15、16-17、18 及以上 |
 | 是否面向儿童 | 否 |
-| 广告内容是否适合儿童 | 不适用（无广告） |
+| 广告内容是否适合儿童 | 不适用（不面向儿童；AdMob 后台已把内容分级上限设为 G） |
 
 ## 广告 ID
 
 | 问题 | 答案 |
 | --- | --- |
 | 应用是否使用广告 ID | 是 |
-| 用途 | Analytics · App functionality |
+| 用途 | Analytics · Advertising or marketing · App functionality |
 
 ## 应用访问权限（App access）
 
@@ -58,8 +58,10 @@
 > temperature, area, volume, speed, time, data, pressure, energy), types a number
 > on the app's own keypad, and every unit in that category updates at the same
 > time. Tapping a row makes it the source unit. All arithmetic happens on the
-> device. There is no login, no subscription and no user-generated content. Only
-> the last category and unit are remembered; the numbers typed are not stored.
+> device, so the converter works offline. The app is free and supported by banner
+> and interstitial adverts served by Google AdMob, which require a connection.
+> There is no login, no subscription and no user-generated content. Only the last
+> category and unit are remembered; the numbers typed are not stored.
 
 ## 第三方 SDK 与用途（若表单要求列出）
 
@@ -70,13 +72,14 @@
 >   notifications.
 > - webview_flutter — renders remote content inside the app.
 > - url_launcher — opens links in the device browser.
+> - google_mobile_ads (Google AdMob) — displays banner and interstitial adverts.
 > - flutter_timezone — reads the device's IANA time zone.
 > - shared_preferences — remembers the last category and unit, locally on the device.
 >
-> These SDKs are configured according to their published documentation. No
-> advertising is displayed in the app. The app requests only the INTERNET
-> permission in its own manifest; the additional permissions visible in the merged
-> manifest (AD_ID, install-referrer, C2DM receive, POST_NOTIFICATIONS, WAKE_LOCK,
+> These SDKs are configured according to their published documentation. Adverts
+> are served by Google AdMob. The app requests only the INTERNET permission in its
+> own manifest; the additional permissions visible in the merged manifest (AD_ID,
+> install-referrer, C2DM receive, POST_NOTIFICATIONS, WAKE_LOCK,
 > ACCESS_NETWORK_STATE) are declared by those SDKs.
 
 ## 知识产权
@@ -125,3 +128,6 @@
 - [ ] 「按地理位置改变行为」口径已定并与其余包一致
 - [ ] Console 侧本包 listing 的网关配置已核对
 - [ ] IARC 问卷由能代表发行方的人本人提交
+- [ ] 「内含广告」已在 Console 勾为**是**（1.0.0+5 起包里有 AdMob）
+- [ ] 商店描述里没有任何「无广告」的说法（旧文案有两处，1.0.0+5 已删）
+- [ ] 线上隐私政策已重新部署，不再声称 shows no advertisements

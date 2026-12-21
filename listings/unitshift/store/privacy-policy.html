@@ -34,7 +34,7 @@
 <div class="wrap">
 <header>
   <h1>Privacy Policy — UnitShift</h1>
-  <p class="date">Effective date: 9 September 2026</p>
+  <p class="date">Effective date: 21 December 2026</p>
 </header>
 
 <p>UnitShift (&ldquo;the app&rdquo;) is a unit converter published on Google Play by Robin Hugh
@@ -53,18 +53,26 @@ the app collects, why, and what it does not collect.</p>
 
 <h2>Collected and shared with third parties</h2>
 <p><strong>Device and app identifiers.</strong> The app bundles the AppsFlyer and Adjust measurement
-SDKs and Firebase Cloud Messaging. Together they collect and transmit:</p>
+SDKs, Firebase Cloud Messaging and the Google AdMob advertising SDK. Together they collect and
+transmit:</p>
 <ul>
   <li><strong>AppsFlyer</strong> &mdash; Google Advertising ID, install referrer, app open and
       session events</li>
   <li><strong>Adjust</strong> &mdash; Google Advertising ID, app open and session events</li>
   <li><strong>Firebase Cloud Messaging</strong> &mdash; a push registration token, device model,
       operating system version</li>
+  <li><strong>Google AdMob</strong> &mdash; Google Advertising ID, coarse location derived from your
+      IP address, and advert impression and interaction events</li>
 </ul>
-<p>These are used to measure where installations come from and how many people open the app, and to
-deliver notifications. They are <strong>not</strong> used to build an advertising profile about you
-inside the app, and the app shows no advertisements. The app declares the
-<code>com.google.android.gms.permission.AD_ID</code> permission for this purpose.</p>
+<p>The first three are used to measure where installations come from and how many people open the
+app, and to deliver notifications. AppsFlyer and Adjust are <strong>not</strong> used to build an
+advertising profile about you.</p>
+
+<p>The app <strong>does show adverts</strong>, served by Google AdMob. AdMob uses your advertising
+ID to select and measure them, and may personalise them unless you opt out (see <em>Your
+choices</em>). Nothing you type into the converter is sent to AdMob or used to target adverts. The
+app declares the <code>com.google.android.gms.permission.AD_ID</code> permission for these
+purposes.</p>
 
 <p><strong>Network requests.</strong> When the app starts it requests its configuration from our
 server. The request carries the platform name, the application identifier and your device&rsquo;s
@@ -79,8 +87,8 @@ Videos &middot; Files &middot; Contacts &middot; Calendar &middot; Precise locat
 Health data &middot; Financial information &middot; Messages &middot; Audio recordings &middot; Web
 browsing history &middot; List of installed apps.</p>
 <p>The app requests only the <code>INTERNET</code> permission in its own manifest. It has no camera,
-microphone, location, contacts or storage permissions. There is no sign-up, no login, no advertising
-placement and no in-app purchase.</p>
+microphone, location, contacts or storage permissions. There is no sign-up, no login and no in-app
+purchase. The app is free and supported by adverts.</p>
 
 <h2>Stored only on your device</h2>
 <p>The app remembers which category and unit you used last, using Android's standard
@@ -93,7 +101,8 @@ uploaded, attached to analytics events, or sent to our server. Uninstalling the 
 
 <h2>Sharing</h2>
 <p>We share the identifiers listed above with AppsFlyer, Adjust and Google, acting as our data
-processors for attribution and messaging. We do not sell your data. Each processes the data it
+processors for attribution, messaging and advertising. Google AdMob receives your advertising ID
+in order to serve and measure adverts. We do not sell your data. Each processes the data it
 receives under its own privacy policy:</p>
 <ul>
   <li><a href="https://www.appsflyer.com/legal/privacy-policy/">AppsFlyer privacy policy</a></li>

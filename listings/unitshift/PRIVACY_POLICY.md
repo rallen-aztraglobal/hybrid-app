@@ -32,10 +32,16 @@ measure installs and app usage:
 | AppsFlyer | Google Advertising ID, install referrer, app open and session events |
 | Adjust | Google Advertising ID, app open and session events |
 | Firebase Cloud Messaging | A push registration token, device model, OS version |
+| Google AdMob | Google Advertising ID, coarse location derived from IP, ad interaction events |
 
-These are used to understand where installs come from and how many people open the
-app. They are **not** used to build an advertising profile about you inside the app,
-and the app shows no ads.
+The first three are used to understand where installs come from and how many people
+open the app. AppsFlyer and Adjust are **not** used to build an advertising profile
+about you.
+
+The app does show adverts, served by **Google AdMob**. AdMob uses your advertising ID
+to select and measure them, and may personalise them unless you opt out (see *Your
+choices* below). Nothing you type into the converter is sent to AdMob or used to
+target adverts.
 
 ### Network requests
 
@@ -75,7 +81,8 @@ Uninstalling the app deletes it.
 ## Sharing
 
 We share the identifiers listed above with AppsFlyer, Adjust, and Google, acting as
-our data processors for attribution and messaging. We do not sell your data.
+our data processors for attribution, messaging and advertising. Google AdMob receives
+your advertising ID in order to serve and measure adverts. We do not sell your data.
 
 - AppsFlyer privacy policy: https://www.appsflyer.com/legal/privacy-policy/
 - Adjust privacy policy: https://www.adjust.com/terms/privacy-policy/

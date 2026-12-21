@@ -5,6 +5,9 @@
 依据是本包 `pubspec.yaml` 的实际依赖与**合并后**的 AndroidManifest，不是照抄其余上架包。
 **改依赖后必须回来同步。**
 
+> 2026-12-21（1.0.0+5）：本包加入 `google_mobile_ads`（AdMob，三个广告位）。
+> 下面带 **[AdMob]** 的行是这次新增或改动的。
+
 ## 三个总体问题
 
 | 问题 | 答案 |
@@ -14,7 +17,8 @@
 | Do you provide a way for users to request that their data be deleted? | **Yes**（隐私政策里的联系邮箱） |
 
 **第一个问题必须答 Yes。** 本包只在本机存两个整数，很容易顺手答成 No —— 但包里带着
-AppsFlyer / Adjust / Firebase Messaging，那三个 SDK 会上报设备标识，答 No 就是虚假申报。
+AppsFlyer / Adjust / Firebase Messaging / **AdMob**，这些 SDK 会上报设备标识，
+答 No 就是虚假申报。
 
 ## 需要申报的数据类型
 
@@ -23,12 +27,13 @@ AppsFlyer / Adjust / Firebase Messaging，那三个 SDK 会上报设备标识，
 | 字段 | 值 |
 | --- | --- |
 | Collected | Yes |
-| Shared | Yes（AppsFlyer、Adjust、Google） |
+| Shared | Yes（AppsFlyer、Adjust、Google、**AdMob [AdMob]**） |
 | Processed ephemerally | No |
 | Required or optional | Required |
 | Purposes | Analytics · Advertising or marketing · App functionality |
 
 内容：Google Advertising ID、Firebase 注册 token、install referrer。
+**[AdMob]** AdMob 同样读取 Google Advertising ID，用于选取与计量广告。
 
 > 取证：源 manifest 里只写了 `INTERNET`，但合并后的 manifest 会多出
 > `com.google.android.gms.permission.AD_ID`、
@@ -41,11 +46,11 @@ AppsFlyer / Adjust / Firebase Messaging，那三个 SDK 会上报设备标识，
 | 字段 | 值 |
 | --- | --- |
 | Collected | Yes |
-| Shared | Yes（AppsFlyer、Adjust） |
+| Shared | Yes（AppsFlyer、Adjust、**AdMob [AdMob]**） |
 | Required or optional | Required |
 | Purposes | Analytics · Advertising or marketing |
 
-内容：app 打开与会话事件、归因自定义事件。
+内容：app 打开与会话事件、归因自定义事件、**[AdMob]** 广告的展示与点击事件。
 
 ### App info and performance → Other app performance data
 
@@ -63,6 +68,11 @@ AppsFlyer / Adjust / Firebase Messaging，那三个 SDK 会上报设备标识，
 **待定 —— 见 `SUBMISSION_NOTES.md`。** App 不申请任何定位权限、读不到 GPS；
 服务端会收到请求来源 IP。是否按「粗略位置」申报需要先定口径。
 与 calcpad / hexacolorsort 是同一个待定项，所有包必须同口径。
+
+> **[AdMob] 这个待定项现在更难回避。** 以前只有我们自己的服务端看得到 IP，还能争论
+> 「只用来判国家、不入档案」。AdMob 是第三方，它拿 IP 推粗略位置并用于投放，
+> 这正是 Play 示例里「Approximate location + Advertising」的典型情形。
+> **倾向是必须申报**，但这要六个包同口径，拍板前先看 `SUBMISSION_NOTES.md`。
 
 ## 明确不申报
 
