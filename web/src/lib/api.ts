@@ -1127,21 +1127,8 @@ function inputToChannel(input: ChannelInput): Channel {
 const mockAdsDb = new Map<string, ListingAds>();
 
 function defaultListingAds(): ListingAds {
-  return {
-    ads: {
-      rules: {
-        launchDelaySeconds: 3,
-        periodicIntervalSeconds: 300,
-        periodicMinHands: 3,
-        postResultDelaySeconds: 2,
-        closeDelaySeconds: 5,
-        rewardChips: 500,
-        rewardCooldownSeconds: 120,
-        rewardSessionCap: 5,
-      },
-    },
-    popup: { countdownSeconds: 5 },
-  };
+  // 与服务端 service.DefaultListingAds 一致：什么都没开、一个广告位都不预置。
+  return { appKind: 'tool', popup: { countdownSeconds: 5 } };
 }
 
 export const listingAdsApi = {
@@ -1173,18 +1160,32 @@ export const listingAdsApi = {
   /**
    * 上传广告图 → 返回可直接填进 imageUrl 的 https 地址。
    *
-   * 复用推送那边的上传端点：同样是「传张图拿个 URL」，没必要再开一个。
+   * 原先蹭的是推送的 `/api/push/upload-image`（想着「同样是传张图拿个 URL」），
+   * 现在改走自己的端点，规则照搬 allen 的弹窗素材实现：
+   * 对象 key 带内容 sha256，**换图必换 URL**，否则 CDN 与客户端磁盘缓存会挡住新图，
+   * 最长数天。推送那条端点的 key 只有毫秒时间戳，且按文件名猜扩展名——
+   * 选择器放行的 webp 会被存成 .jpg，客户端解不开。
    */
   async uploadImage(file: File): Promise<string> {
     const fd = new FormData();
     fd.append('file', file, file.name || 'ad.png');
     const token = getToken();
-    const res = await fetch('/api/push/upload-image', {
+    const res = await fetch('/api/listings/ad-image', {
       method: 'POST',
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       body: fd,
     });
-    if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status);
+    if (!res.ok) {
+      // 服务端把「超过 3MB」「不是图片」这类都回成 400 + 中文 message，透出来给运营看。
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { message?: string };
+        if (body?.message) msg = body.message;
+      } catch {
+        /* 非 JSON（如 413）就用状态码 */
+      }
+      throw new ApiError(msg, res.status);
+    }
     const json = (await res.json()) as ApiEnvelope<{ url: string }>;
     return json.data.url;
   },
