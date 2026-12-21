@@ -43,3 +43,10 @@ deploy/certs/
 *.mobileprovision
 *.cer
 *.certSigningRequest
+
+# YW 的独立仓库（ywong-beep/goldenjoker），clone 在这里方便对照改，不进本仓库
+listings/goldenjoker/
+
+# Flutter 上架包的 Android 构建产物。各包根目录的 .gitignore 只有 /build/，
+# 覆盖不到 android/build/（Gradle 在那儿留 reports 等文件）。
+listings/*/android/build/
