@@ -256,6 +256,27 @@ unzip -p build/app/outputs/flutter-apk/app-release.apk \
 > 少了这个对照，命令写错时会稳定返回 0，看起来像「干净」其实什么都没查。
 > 我就遇到过 `strings` 命令在这台机器上不存在，六个包全打了 ✓，实际每次都在空输入上比较。
 
+> ⚠️ **2026-12-07 实测：上面 ②③ 的 `unzip -p | grep -ac` 在 Windows 上不可用。**
+> 跑阳性对照（查本包自己的包名）也返回 0。原因不是命令缺失，是**包名在 APK 里
+> 根本不以点分 ASCII 存在**：`AndroidManifest.xml` 里是 **UTF-16LE**，
+> `classes*.dex` 里是**斜杠形式**（`com/games/goldjoker`）。
+> 改用下面这个三编码扫法（Python，无外部依赖），阳性对照才会命中：
+>
+> ```python
+> import zipfile, sys
+> apk, needles = sys.argv[1], sys.argv[2:]
+> enc = lambda s: [s.encode(), s.encode('utf-16-le'), s.replace('.', '/').encode()]
+> with zipfile.ZipFile(apk) as z:
+>     for n in needles:
+>         pats = enc(n)
+>         hit = [e.filename for e in z.infolist()
+>                if any(p in z.read(e) for p in pats)]
+>         print(('HIT  ' if hit else 'none ') + n, hit[:3])
+> ```
+>
+> 跑法：`python -I scan.py app-release.apk <本包包名> <兄弟包包名...>`
+> —— 本包必须 HIT，兄弟包必须全 none。
+
 ### 10. 跨包唯一性
 
 Adjust 的 token **绝不能跨包复用** —— 复用会把这个包的安装与会话归到别的 App 上。
@@ -326,6 +347,24 @@ token，两个 App 都会收数据，事后很难分清也删不干净。这种�
 Firebase 项目统一是 `hybrid-listings-51660`（project_number `609439342540`），
 12 个包都注册在里面，**都没有 SHA 指纹**。
 
+> ⚠️ **2026-12-07 逐个核对 Adjust 后台，上表「7 个事件一个不缺」对 3 个包不成立：**
+>
+> | 包 | 实际自定义事件 | 缺 |
+> | --- | --- | --- |
+> | calcpad | 0 个（只有默认 `General Revenue`） | 全部 7 个 |
+> | colorstack | 1 个（`OpenBLanding`） | 其余 6 个 |
+> | tilefit | 1 个（`OpenBLanding`） | 其余 6 个 |
+>
+> 其余 9 个（nonopix / linkflow / minegrid / unitshift / tickpad / checklane /
+> edgeloop / dayspan / reptimer）确实是 7 个，与表一致。
+>
+> **运行上没有影响** —— 上架包本体只发 `OpenBLanding`，而 calcpad 连这个都没有，
+> 它的 B 面落地事件现在是**收不到**的。按本文档的规矩「发现不一致，报告，不要
+> 自己改」，这里只记录；要不要补由运营定。
+>
+> 另：`decktallypro` 在 Adjust 里有 App，但没有任何自定义事件 —— 它不在上表 12
+> 个里，属于未配状态，不是不一致。
+
 ### 第 0 步：先跑这个
 
 ```bash
@@ -354,6 +393,7 @@ done
 1. `gs.clients` 全部等于 1
 2. 12 个 App Token 两两不重复，12 个 `OpenBLanding` token 两两不重复
 3. 抽查 Adjust 后台：该 App 的事件列表正好 7 个，名字与上面那串完全一致
+   （Adjust 还会自带一个 `General Revenue`，不算在这 7 个里，列表页会显示 8 行）
 4. 抽查 Firebase：`settings/general` 里该包名存在，且 SHA 指纹区是空的
 5. 文档里写的 token 与 `gate_config.dart` 里的一字不差
 
