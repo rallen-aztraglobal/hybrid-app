@@ -5,6 +5,12 @@
         android:label="CalcPad"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- AdMob app id。Google 的公开**测试** id，真 id 下来后换掉这一行。
+             注意这个值是编译期的（AdMob SDK 启动时就要读），换它必须重新发版 ——
+             而各个广告位 id 是后台下发的、改了不用发版。别把两者搞混。 -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-3940256099942544~3347511713"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

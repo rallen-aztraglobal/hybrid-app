@@ -5,7 +5,8 @@ import '../push/push_service.dart';
 import '../screens/home_screen.dart';
 import '../theme/app_colors.dart';
 import '../tracking/tracking_service.dart';
-import '../ads/ads.dart';
+import '../ads/ad_service.dart';
+import '../ads/admob_provider.dart';
 import 'b_popup.dart';
 import 'gate_service.dart';
 import 'web_screen.dart';
@@ -37,6 +38,26 @@ class _GateScreenState extends State<GateScreen> {
     _bootstrap();
   }
 
+  /// 广告初始化：读频控计数 + 跑 AdMob 的同意书流程（UMP 可能要弹一个对话框）。
+  /// 和判定并行跑，**绝不等它** —— 同意书是用户交互，等它就等于把启动页卡住。
+  late final Future<void> _adsReady = AdService.instance.init(
+    provider: AdMobProvider(),
+    // 把广告埋点接到本包的 AppsFlyer 上。`lib/ads/` 不认识 TrackingService，
+    // 这一行是两者唯一的接缝。
+    onEvent: TrackingService.instance.logAd,
+  );
+
+  /// 预热要等两件事都好：配置到了（GateService 解析时就喂给了 AdService）、
+  /// SDK 初始化完。失败就算了，少一次预加载而已。
+  Future<void> _warmUpAds() async {
+    try {
+      await _adsReady;
+    } catch (_) {
+      return;
+    }
+    AdService.instance.warmUp();
+  }
+
   Future<void> _bootstrap() async {
     // 归因初始化不阻塞判定：A/B 都要初始化，失败也不影响启动。
     unawaitedInit();
@@ -51,16 +72,16 @@ class _GateScreenState extends State<GateScreen> {
       bUrl: result.url,
     );
 
+    // 配置已应用，这时才知道有哪些位，可以开始预热。不等它完成。
+    // ignore: discarded_futures
+    _warmUpAds();
+
     if (!mounted) return;
 
     // **这个包不再整屏跳 B 面**：判 A 判 B 都先进本体，判 B 只是在上面
     // 多弹一个窗，用户自己点了才打开外部链接。
     setState(() => _phase = _Phase.aSide);
     if (!result.isBSide) return;
-
-    // 判 B 已经要弹一个窗了，就把「启动插屏」的名额消耗掉 —— 否则两个弹窗
-    // 前后脚各来一次，用户一进来被连打两下。一次启动只打扰一次。
-    Ads.instance.markLaunchShown();
 
     // 弹窗出现即算「进入 B 面」，和原先整屏跳转时的口径一致。
     await TrackingService.instance.onEnterBSide();

@@ -4,4 +4,11 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- 本机联调：用 dart-define 的 GATE_API_BASE 指到本机后台（http）时，
+         cleartext 需要显式放行。只在 debug 构建里，release 的清单不含这一条，
+         线上仍然只能走 https。
+         注意 XML 注释里不能出现两个连写的减号，所以上面不写 dart-define 的
+         命令行前缀 —— 写了整个清单就解析不了，构建直接挂。 -->
+    <application android:usesCleartextTraffic="true"/>
 </manifest>

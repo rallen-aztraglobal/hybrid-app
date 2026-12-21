@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../ads/ads.dart';
+import '../ads/ad_service.dart';
 import 'gate_config.dart';
 
 /// B 面 url 是否可用：能解析、且是 http/https、且有主机名。
@@ -121,7 +121,18 @@ class GateService {
     try {
       final data = jsonDecode(text);
       // 广告位配置：A 面 B 面都要应用 —— A 面用户同样看广告，那正是接广告的意义。
-      if (data is Map) Ads.instance.applyFromGate(data['ads']);
+      //
+      // **A/B 的差异在服务端，不在这里。** 判 B 时服务端只下发自有素材位，
+      // AdMob 那种（source: provider）一条都不给（见 placementsForBSide）。
+      // 客户端照单全收是故意的：规则改了不用重新发版，别在这里再加一层
+      // 按 mode 的判断 —— 两处规则早晚会不一致。
+      if (data is Map) {
+        AdService.instance.applyFromGate(
+          data['adsEnabled'],
+          data['placements'],
+          data['webviewAllowlist'],
+        );
+      }
       if (data is Map && data['mode'] == 'B') {
         final url = data['url'];
         // 非空之外还必须真的能解析成 http(s) 地址，对齐 decktallypro 的

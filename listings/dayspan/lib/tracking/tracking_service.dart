@@ -75,6 +75,29 @@ class TrackingService {
     }
   }
 
+  /// 广告埋点：`ad_request` / `ad_impression` / `ad_reward`。
+  ///
+  /// **故意不是 Future，调用方不等它。** 广告位的展示路径对时延敏感
+  /// （插屏要「立刻放或者不放」），埋点绝不能卡在它前面 —— 所以整个上报
+  /// 塞进一个自己吞异常、也不需要等的闭包里。
+  ///
+  /// 接法见 `lib/gate/gate_screen.dart`：`AdService.init(onEvent: ...logAd)`。
+  /// `lib/ads/` 不认识这个类，那一行是两者唯一的接缝。
+  void logAd(String event, {required String placement, required String source}) {
+    if (!_afReady || _af == null) return;
+    final Map<String, dynamic> params = <String, dynamic>{
+      'placement': placement,
+      'source': source,
+    };
+    unawaited(() async {
+      try {
+        await _af!.logEvent(event, params);
+      } catch (_) {
+        // 忽略：埋点失败不影响任何用户可见行为。
+      }
+    }());
+  }
+
   /// 进入 B 面时调用：发 AF 标准事件 af_content_view（+ 可选的 Adjust 事件）。
   Future<void> onEnterBSide() async {
     if (_afReady && _af != null) {

@@ -6,9 +6,8 @@ import 'package:flutter/services.dart';
 import '../logic/difficulty.dart';
 import '../logic/game.dart';
 import '../storage/progress_store.dart';
-import '../ads/ad_interstitial.dart';
-import '../ads/ad_slot.dart';
-import '../ads/ads.dart';
+import '../ads/ad_placement.dart';
+import '../ads/ad_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/board_view.dart';
 
@@ -43,6 +42,7 @@ class _GameScreenState extends State<GameScreen> {
   @override
   void dispose() {
     _ticker?.cancel();
+    _periodicAdTimer?.cancel();
     super.dispose();
   }
 
@@ -56,22 +56,10 @@ class _GameScreenState extends State<GameScreen> {
       _wins = wins;
       _best = best;
     });
-    _scheduleLaunchAd();
   }
 
-  /// 启动插屏：在棋盘画出来之后才弹，延迟由服务端给（客户端下限 2 秒）。
-  void _scheduleLaunchAd() {
-    if (!Ads.instance.canShowLaunch) return;
-    Future<void>.delayed(
-      Duration(seconds: Ads.instance.rules.launchDelaySeconds),
-      () {
-        if (!mounted) return;
-        Ads.instance.markLaunchShown();
-        // ignore: discarded_futures
-        AdInterstitial.show(context, AdPlacement.interstitialLaunch);
-      },
-    );
-  }
+  // 启动插屏在 2026-12-18 的统一里**砍掉了**：goldenjoker 没有这个点，而且
+  // 启动那一刻已经被判 B 弹窗占着，再叠一个插屏，用户开 App 要连点两次关闭。
 
   void _switchDifficulty(Difficulty difficulty) {
     if (difficulty == _difficulty) return;
@@ -88,13 +76,17 @@ class _GameScreenState extends State<GameScreen> {
   }
 
   Future<void> _newGame() async {
-    // 配了激励素材就要先看广告才开新局。**没配素材时照常开** ——
-    // 开不了新局游戏就玩不下去了，那属于 Play 说的「广告让用户付出代价」。
-    if (Ads.instance.hasRewardCreative) {
-      // 强制插屏：一张图 + 右上角倒计时打叉，没有按钮、没得选。看完才开新局。
-      await AdInterstitial.show(context, AdPlacement.rewardedChips);
-      if (!mounted) return;
-    }
+    // 激励位（rewarded_continue）：看一次广告换一局新的。
+    //
+    // **拿不到广告照常开新局。** showRewarded 在没配这个位、总开关关着、
+    // 频控挡住、或广告没加载出来时都返回 false —— 任何一种情况下都不能把
+    // 玩家卡在这儿。开不了新局游戏就玩不下去了，那是 Play 说的
+    // 「广告让用户付出代价」。
+    await AdService.instance.showRewarded(
+      context,
+      AdPlacements.rewardedContinue,
+    );
+    if (!mounted) return;
     HapticFeedback.selectionClick();
     _stopTimer();
     setState(() {
@@ -147,28 +139,74 @@ class _GameScreenState extends State<GameScreen> {
       return;
     }
 
-    // 走到这里 = 这一局分出胜负了。
-    Ads.instance.onHandSettled();
-    await _afterGameAds();
+    // 走到这里 = 这一局分出胜负了。一次「动作」= 一局，供
+    // interstitial_periodic 的 everyNActions 计数。
+    AdService.instance.countAction();
+    _armPeriodicAd();
   }
 
-  /// 一局结束后的插屏时机。只在局间弹，不会打断正在进行的一局。
-  Future<void> _afterGameAds() async {
-    if (!mounted || !Ads.instance.canShowPeriodic) return;
-    Ads.instance.markPeriodicShown();
-    // 先让玩家看清这局是赢是输（通关动画、踩雷动画），再盖上去。
-    await Future<void>.delayed(
-      Duration(seconds: Ads.instance.rules.postResultDelaySeconds),
-    );
-    if (!mounted) return;
-    await AdInterstitial.show(context, AdPlacement.interstitialPeriodic);
+  Timer? _periodicAdTimer;
+
+  /// 一局结束后的插屏时机。**只在局间弹**，不会打断正在进行的一局。
+  ///
+  /// 先让玩家看清这局是赢是输（通关动画、踩雷动画）再盖上去 —— 结算瞬间就
+  /// 全屏，玩家根本没看到自己是赢是输，那比广告本身更招骂。
+  ///
+  /// 用可取消的 Timer：界面销毁后还在倒计时、回来拿一个失效的 context 去
+  /// push 全屏页，是个真实的 bug。
+  void _armPeriodicAd() {
+    _periodicAdTimer?.cancel();
+    _periodicAdTimer = Timer(const Duration(milliseconds: 1500), () async {
+      if (!mounted) return;
+      await AdService.instance.showInterstitial(
+        context,
+        AdPlacements.interstitialPeriodic,
+      );
+    });
+  }
+
+  bool _exiting = false;
+
+  /// 退出插屏（`interstitial_exit`）。
+  ///
+  /// **为什么挂在这一层**：`GameScreen` 是根路由里直接渲染的（见 GateScreen），
+  /// 这一层的返回键就是「退出 App」那一下。
+  ///
+  /// **拿不到广告就立刻退出，不拦人。** 为了放广告把退出键变得不灵，是 Play
+  /// 《干扰性广告》点名的做法。
+  Future<void> _exitWithAd() async {
+    if (_exiting) return; // 连按两下返回不该放两次广告
+    _exiting = true;
+    try {
+      if (mounted) {
+        await AdService.instance.showInterstitial(
+          context,
+          AdPlacements.interstitialExit,
+        );
+      }
+      await SystemNavigator.pop();
+    } finally {
+      _exiting = false;
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop) return;
+        unawaited(_exitWithAd());
+      },
+      child: _scaffold(),
+    );
+  }
+
+  Widget _scaffold() {
     return Scaffold(
-      // 底部广告位。没素材时 AdSlot 渲染成零高度，界面与接广告前完全一致。
-      bottomNavigationBar: const AdSlot(AdPlacement.bannerBottom),
+      // 底部横幅（home_banner）。AdMob 和自有素材都走这一个控件，
+      // 没内容时渲染成零高度 —— 界面与接广告前完全一致。
+      bottomNavigationBar: const _HomeBanner(),
       backgroundColor: AppColors.background,
       body: AnnotatedRegion<SystemUiOverlayStyle>(
         // 深色底必须配浅色状态栏图标，否则系统图标会黑底黑字看不见。
@@ -541,6 +579,26 @@ class _SegmentedBar<T> extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 底部横幅。
+///
+/// 监听 [AdService]：配置（网关响应）与 SDK 就绪（AdMob 同意书）都是异步到的，
+/// 不监听的话这个 const widget 不会重建，横幅就永远不出现。实测踩过。
+class _HomeBanner extends StatelessWidget {
+  const _HomeBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: AdService.instance,
+      builder: (context, _) {
+        final ad = AdService.instance.banner(AdPlacements.homeBanner);
+        if (ad == null) return const SizedBox.shrink();
+        return ad;
+      },
     );
   }
 }
