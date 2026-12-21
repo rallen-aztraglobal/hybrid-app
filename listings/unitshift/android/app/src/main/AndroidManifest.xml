@@ -5,6 +5,14 @@
         android:label="UnitShift"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <!-- AdMob app id（AdMob 账户 Developer Team / pub-4970746523542344 下
+             的 UnitShift，2026-12-21 建）。
+             注意这个值是编译期的（AdMob SDK 启动时就要读），换它必须重新发版 ——
+             而各个广告位 id 是后台下发的、改了不用发版。别把两者搞混。
+             波浪号 ~ 的是 app id，斜杠 / 的是广告位 id，不要填错位置。 -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="ca-app-pub-4970746523542344~6921692915"/>
         <activity
             android:name=".MainActivity"
             android:exported="true"

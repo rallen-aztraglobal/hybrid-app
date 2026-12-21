@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -6,8 +8,10 @@ import '../logic/entry.dart';
 import '../logic/formatter.dart';
 import '../logic/unit.dart';
 import '../storage/prefs_store.dart';
-import '../ads/ad_slot.dart';
-import '../ads/ads.dart';
+import '../popups/popup_config.dart';
+import '../popups/popup_service.dart';
+import '../ads/ad_placement.dart';
+import '../ads/ad_service.dart';
 import '../theme/app_colors.dart';
 import '../widgets/keypad.dart';
 
@@ -31,6 +35,9 @@ class _ConverterScreenState extends State<ConverterScreen> {
 
   final ScrollController _categoryScroll = ScrollController();
 
+  /// `after_convert` 点位的防抖。见 [_scheduleAfterConvert]。
+  Timer? _afterConvert;
+
   @override
   void initState() {
     super.initState();
@@ -39,8 +46,39 @@ class _ConverterScreenState extends State<ConverterScreen> {
 
   @override
   void dispose() {
+    _afterConvert?.cancel();
     _categoryScroll.dispose();
     super.dispose();
+  }
+
+  /// `after_convert` 点位（对应 goldenjoker 的 after_win）：**输入了一个非零的值、
+  /// 并且停手了**。
+  ///
+  /// 为什么是防抖而不是「每次按键」：输 100 要按三下，按一下算一次换算的话这个点位
+  /// 一秒能触发三次，而且弹窗会在用户正打字的时候抢焦点。等 1.2 秒不动，才是
+  /// 「数字输完了、正在看结果」那一刻。
+  ///
+  /// 也不挂在「复制」上 —— 复制是**长按**触发的（见下面的 onLongPress），
+  /// 绝大多数用户根本不会发现这个手势，挂在那里等于这个点位永远不弹。
+  /// 长按复制时另外直接发一次，那是明确的完成动作，不用等防抖。
+  void _scheduleAfterConvert() {
+    _afterConvert?.cancel();
+    if (_entry.value == 0) return;
+    _afterConvert = Timer(const Duration(milliseconds: 1200), () async {
+      if (!mounted) return;
+      // 一次「动作」= 一次换算，供 interstitial_periodic 的 everyNActions 计数。
+      // 挂在防抖之后而不是每次按键：连按 1-0-0 是一次换算，不是三次。
+      AdService.instance.countAction();
+
+      // 插屏优先于弹窗：两者都是全屏打断，同一时刻只该出一个。
+      // 插屏「没预加载好就不放」，所以它拿不到时弹窗仍有机会。
+      final shown = await AdService.instance.showInterstitial(
+        context,
+        AdPlacements.interstitialPeriodic,
+      );
+      if (shown || !mounted) return;
+      await PopupService.instance.maybeShow(context, PopupTrigger.afterConvert);
+    });
   }
 
   Future<void> _restore() async {
@@ -113,6 +151,7 @@ class _ConverterScreenState extends State<ConverterScreen> {
           _entry.clear();
       }
     });
+    _scheduleAfterConvert();
   }
 
   Future<void> _copy(Unit unit, double value) async {
@@ -131,34 +170,76 @@ class _ConverterScreenState extends State<ConverterScreen> {
           backgroundColor: AppColors.primaryText,
         ),
       );
+
+    // 复制是明确的「完成」动作，不用等 [_scheduleAfterConvert] 的防抖。
+    // 但它是长按手势、很少有人用，所以不能只靠它，见那个方法的注释。
+    _afterConvert?.cancel();
+    // ignore: discarded_futures
+    PopupService.instance.maybeShow(context, PopupTrigger.afterConvert);
   }
+
+  /// 退出插屏（`interstitial_exit`）。
+  ///
+  /// **为什么挂在这里**：`ConverterScreen` 是根路由里直接渲染的（见 GateScreen），
+  /// 所以这一层的返回键就是「退出 App」那一下 —— 不是某个二级页返回。
+  /// 内开的 B 面落地页是 push 上来的，它在栈顶时这个 PopScope 不会触发。
+  ///
+  /// **拿不到广告就立刻退出，不拦人。** 插屏是「只放已经预加载好的」，
+  /// 没备好时 `showInterstitial` 立刻返回 false，用户感觉和接广告前一模一样。
+  /// 宁可少放一次广告，也不能让返回键有一下按着没反应。
+  Future<void> _exitWithAd() async {
+    if (_exiting) return; // 连按两下返回不该放两次广告
+    _exiting = true;
+    try {
+      if (mounted) {
+        await AdService.instance.showInterstitial(
+          context,
+          AdPlacements.interstitialExit,
+        );
+      }
+      await SystemNavigator.pop();
+    } finally {
+      // 广告放完用户又按了返回（没真退成）时还能再走一遍。
+      _exiting = false;
+    }
+  }
+
+  bool _exiting = false;
 
   @override
   Widget build(BuildContext context) {
     final values = _category.convertAll(_entry.value, _unit);
 
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      // 底部广告位。没素材时 AdSlot 渲染成零高度，界面与接广告前完全一致。
-      bottomNavigationBar: const AdSlot(AdPlacement.bannerBottom),
-      body: AnnotatedRegion<SystemUiOverlayStyle>(
-        // 浅色底必须配深色状态栏图标，否则系统图标会白底白字看不见。
-        value: SystemUiOverlayStyle.dark.copyWith(
-          statusBarColor: Colors.transparent,
-        ),
-        child: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              _header(),
-              _categoryStrip(),
-              const SizedBox(height: 10),
-              Expanded(child: _unitList(values)),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
-                child: Keypad(onKey: _onKey),
-              ),
-            ],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, Object? result) {
+        if (didPop) return;
+        unawaited(_exitWithAd());
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        // 底部横幅（home_banner）。AdMob 和自有素材都走这一个控件，
+        // 没内容时渲染成零高度 —— 界面与接广告前完全一致。
+        bottomNavigationBar: const _HomeBanner(),
+        body: AnnotatedRegion<SystemUiOverlayStyle>(
+          // 浅色底必须配深色状态栏图标，否则系统图标会白底白字看不见。
+          value: SystemUiOverlayStyle.dark.copyWith(
+            statusBarColor: Colors.transparent,
+          ),
+          child: SafeArea(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                _header(),
+                _categoryStrip(),
+                const SizedBox(height: 10),
+                Expanded(child: _unitList(values)),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+                  child: Keypad(onKey: _onKey),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -171,17 +252,29 @@ class _ConverterScreenState extends State<ConverterScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: <Widget>[
+          // 包 FittedBox：系统字体放大后 22sp 撑不下，标题会从中间折成
+          // 「UnitShif / t」。真机上（显示大小调大）必现，模拟器默认 1.0 看不出来。
+          // 用缩放而不是省略号：品牌名裁成「UnitShi…」更难看。
           const Expanded(
-            child: Text(
-              'UnitShift',
-              style: TextStyle(
-                color: AppColors.primaryText,
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.3,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'UnitShift',
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  color: AppColors.primaryText,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.3,
+                ),
               ),
             ),
           ),
+          // 标题被 FittedBox 缩到刚好占满它那一份宽度时，会紧贴右边的数字，
+          // 挤成「UnitShift0」。这个间距保证两边永远分得开。
+          const SizedBox(width: 12),
           // 当前输入。数字用等宽字形，边打边不会左右抖。
           Flexible(
             flex: 3,
@@ -387,6 +480,28 @@ class _UnitRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 广告网络横幅宿主。
+///
+/// 做成独立 widget 是因为它的可见性由 [AdService] 决定，而那取决于网关下发的
+/// 配置 —— 配置是异步到的，不该让整个换算界面跟着重建。拿不到广告时
+/// `banner()` 返回 null，这里渲染成零高度。
+class _HomeBanner extends StatelessWidget {
+  const _HomeBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    // 监听配置与 SDK 就绪：两者都是异步到的，不监听就永远停在「还没有广告」。
+    return ListenableBuilder(
+      listenable: AdService.instance,
+      builder: (context, _) {
+        final ad = AdService.instance.banner(AdPlacements.homeBanner);
+        if (ad == null) return const SizedBox.shrink();
+        return SafeArea(top: false, child: ad);
+      },
     );
   }
 }

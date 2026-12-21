@@ -112,9 +112,20 @@ class _WebScreenState extends State<WebScreen> {
         canPop: false,
         onPopInvokedWithResult: (didPop, _) async {
           if (didPop) return;
+          // 先把 Navigator 取出来：下面有 await，之后再碰 context 就不安全了。
+          final nav = Navigator.of(context);
           if (await _controller.canGoBack()) {
             await _controller.goBack();
+            return;
           }
+          // 站内已经退到头了：如果本页是被推上来的（弹窗 CTA 内开就是这条路径），
+          // 就退回 App 本体。
+          //
+          // **这一条是 2026-12-15 补的。** 原先这里只有 goBack，没有 else ——
+          // 当时本页是整屏 B 面、下面没有别的路由，退无可退是对的。现在它可以被
+          // 弹窗推上来，少了这一条用户就会卡在 WebView 里出不来，只能杀进程。
+          if (!mounted) return;
+          if (nav.canPop()) nav.pop();
         },
         child: Scaffold(
           backgroundColor: _chrome,

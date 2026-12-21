@@ -60,6 +60,15 @@ android {
                 } else {
                     signingConfigs.getByName("debug")
                 }
+
+            // AGP 9 起 release 默认开 R8（full mode）。接 AdMob 后 androidx.work
+            // 被间接带进包，它的 Room 数据库靠反射实例化，没有 keep 规则就会被
+            // R8 削掉 —— 正式包一启动就崩，debug 包完全看不出来。
+            // 规则与 goldenjoker 同一份，说明见 proguard-rules.pro。
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
         }
     }
 }

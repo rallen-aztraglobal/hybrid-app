@@ -18,9 +18,21 @@ class GateConfig {
 
   /// 网关 API 基址候选，按顺序尝试，任一返回即用。全部失败 → A 面。
   /// 与 colorstack / hexacolorsort / calcpad 用同一个渠道中台基址。可再加候选抗封。
-  static const List<String> apiBases = <String>[
+  static const List<String> _apiBases = <String>[
     'https://api.fortunegems-jackpot.online',
   ];
+
+  /// 本机联调用的基址覆盖。**默认空字符串 = 什么都不变**，生产包走上面那张表。
+  ///
+  ///     flutter run --dart-define=GATE_API_BASE=http://10.0.2.2:8099
+  ///
+  /// 为什么要有这个：基址是编译期常量，以前想指到本机后台只能改这个文件，
+  /// 改完很容易忘了改回去就打包发版。用 dart-define 则不碰源码，
+  /// 不传就是生产值 —— 忘不掉。
+  static const String _override = String.fromEnvironment('GATE_API_BASE');
+
+  static List<String> get apiBases =>
+      _override.isEmpty ? _apiBases : <String>[_override];
 
   /// 网关判定接口路径（与后端 routes 一致）。
   static const String gatePath = '/api/app/listing/gate';

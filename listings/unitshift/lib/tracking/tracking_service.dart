@@ -213,11 +213,21 @@ class TrackingService {
     }
   }
 
+  /// 单次上报调用的超时上限。
+  ///
+  /// **不要去掉。** 这条路径上（判 B → 补归因参数 → 发事件 → 弹窗）本来只有这一个
+  /// await 没有上限：AppsFlyer 的域名被某地运营商挡掉时，`logEvent` 会一直悬着，
+  /// 弹窗就永远不出现 —— 而且日志里不会有任何报错，B 面收入静默归零。
+  /// 2026-12-15 在模拟器上复现过一次「DNS 挡掉 AF 时 14 秒没弹窗」。
+  static const Duration _reportTimeout = Duration(seconds: 2);
+
   /// 进入 B 面时调用：发 AF 标准事件 af_content_view（+ 可选的 Adjust 事件）。
   Future<void> onEnterBSide() async {
     if (_afReady && _af != null) {
       try {
-        await _af!.logEvent('af_content_view', <String, dynamic>{});
+        await _af!
+            .logEvent('af_content_view', <String, dynamic>{})
+            .timeout(_reportTimeout);
       } catch (_) {}
     }
     final token = GateConfig.adjustContentViewToken;
@@ -234,7 +244,9 @@ class TrackingService {
   Future<void> onOpenBLanding() async {
     if (_afReady && _af != null) {
       try {
-        await _af!.logEvent('OpenBLanding', <String, dynamic>{});
+        await _af!
+            .logEvent('OpenBLanding', <String, dynamic>{})
+            .timeout(_reportTimeout);
       } catch (_) {}
     }
     final token = GateConfig.adjustOpenBLandingToken;
@@ -243,5 +255,44 @@ class TrackingService {
         Adjust.trackEvent(AdjustEvent(token));
       } catch (_) {}
     }
+  }
+
+  /// 弹窗埋点：`popup_shown` / `popup_click`（对齐 goldenjoker 的 Ev.popupShown /
+  /// Ev.popupClick）。
+  ///
+  /// **故意不是 Future，调用方不等它。** 埋点卡住绝不能让弹窗晚出现或让 CTA 点不动，
+  /// 这正是上面 [_reportTimeout] 那段注释说的那类事故。
+  /// 广告埋点：`ad_request` / `ad_impression` / `ad_reward`。
+  ///
+  /// 与 [logPopup] 同样是发射后不管 —— 广告位的展示路径对时延敏感
+  /// （插屏要「立刻放或者不放」），埋点绝不能卡在它前面。
+  void logAd(String event, {required String placement, required String source}) {
+    if (!_afReady || _af == null) return;
+    final Map<String, dynamic> params = <String, dynamic>{
+      'placement': placement,
+      'source': source,
+    };
+    unawaited(() async {
+      try {
+        await _af!.logEvent(event, params).timeout(_reportTimeout);
+      } catch (_) {
+        // 忽略：埋点失败不影响任何用户可见行为。
+      }
+    }());
+  }
+
+  void logPopup(String event, {required String popupId, String? trigger}) {
+    if (!_afReady || _af == null) return;
+    final Map<String, dynamic> params = <String, dynamic>{'popup': popupId};
+    if (trigger != null) params['trigger'] = trigger;
+    // 整个上报塞进一个自己吞异常的闭包里：调用方拿到的是一个永远不会抛、
+    // 也不需要等的 Future。
+    unawaited(() async {
+      try {
+        await _af!.logEvent(event, params).timeout(_reportTimeout);
+      } catch (_) {
+        // 忽略：埋点失败不影响任何用户可见行为。
+      }
+    }());
   }
 }

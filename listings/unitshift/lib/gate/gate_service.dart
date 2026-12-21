@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import '../ads/ads.dart';
+import '../ads/ad_service.dart';
+import '../popups/popup_service.dart';
 import 'gate_config.dart';
 
 /// B 面 url 是否可用：能解析、且是 http/https、且有主机名。
@@ -26,38 +27,47 @@ class GateResult {
       popupTitle = null,
       popupBody = null,
       popupImageUrl = null,
-      popupCountdownSeconds = 5;
+      popupCtaLabel = null,
+      popupMaxPerDay = 0,
+      popupMinSecondsBetween = 0;
   const GateResult.bSide(
     this.url, {
     this.openMode = 'internal',
     this.popupTitle,
     this.popupBody,
     this.popupImageUrl,
-    this.popupCountdownSeconds = 5,
+    this.popupCtaLabel,
+    this.popupMaxPerDay = 0,
+    this.popupMinSecondsBetween = 0,
   }) : mode = 'B';
 
   final String mode;
   final String? url;
 
-  /// B 面打开方式：'internal'=内开（原生 WebView）/ 'external'=外开（外部浏览器）。
+  /// B 面打开方式：'internal'=内开（应用内 WebView）/ 'external'=外开（外部浏览器）。
   ///
-  /// **本包已不再使用这个字段** —— 改成判 B 弹窗、用户点了才外开（见 BPopup）。
-  /// 字段保留只为兼容服务端现有响应，删掉它会让解析对不上。
+  /// **2026-12-15 起这个字段重新生效。** 判 B 弹窗对齐 goldenjoker 之后，CTA 的
+  /// 打开方式就由它决定：默认内开（应用内 WebView + 域名白名单），运营在 Console 里
+  /// 改成外开即生效，客户端不用发版。
   final String openMode;
 
-  /// 判 B 时弹窗的文案与配图，全部可选，服务端 `popup` 段下发。
-  /// 不下发就用 BPopup 里的默认文案。
+  /// 判 B 时弹窗的文案、配图与按钮文案，全部可选，服务端 `popup` 段下发。
+  /// 不下发就用 PopupService 里的默认文案。
   final String? popupTitle;
   final String? popupBody;
   final String? popupImageUrl;
+  final String? popupCtaLabel;
 
-  /// 强制跳转页的倒计时秒数，服务端 popup.countdownSeconds 下发。
-  /// 0 = 不等直接跳。客户端上限 15 秒。
-  final int popupCountdownSeconds;
+  /// 判 B 弹窗的频次上限（服务端 `popup.frequencyCap` 下发）。
+  ///
+  /// **默认 0 = 不限**，即维持改版前「每次启动都弹」的行为。把默认值设成 1
+  /// 会在下个版本里悄悄砍掉大部分 B 面曝光 —— 要限频是运营在 Console 里配的决定。
+  final int popupMaxPerDay;
+  final int popupMinSecondsBetween;
 
   bool get isBSide => mode == 'B' && url != null && _isUsableUrl(url!);
 
-  /// 是否外开（外部浏览器）。**本包已不参考此值**，判 B 一律走弹窗。
+  /// 是否外开（外部浏览器）。判 B 一律先弹窗，这个值决定**点了 CTA 之后**怎么开。
   bool get isExternal => openMode == 'external';
 }
 
@@ -120,8 +130,27 @@ class GateService {
   GateResult _parse(String text) {
     try {
       final data = jsonDecode(text);
-      // 广告位配置：A 面 B 面都要应用 —— A 面用户同样看广告，那正是接广告的意义。
-      if (data is Map) Ads.instance.applyFromGate(data['ads']);
+      if (data is Map) {
+        // 弹窗配置与域名白名单：A 面 B 面都应用 —— 判 A 的用户也该能收到
+        // 公告类弹窗，那正是把 goldenjoker 那套搬过来的意义。
+        PopupService.instance.applyFromGate(
+          data['popups'],
+          data['webviewAllowlist'],
+        );
+        // 广告位（AdMob / 自有素材）。白名单两边都从原始值解析，共用
+        // UrlPolicy.parseAllowlist —— 自有素材位的 CTA 和弹窗 CTA 过的是同一条
+        // 白名单，各写一个解析就会各写错一次。
+        //
+        // **A/B 的差异在服务端，不在这里。** 判 B 时服务端只下发自有素材位，
+        // AdMob 那种（source: provider）一条都不给（见 placementsForBSide）。
+        // 客户端照单全收是故意的：规则改了不用重新发版，别在这里再加一层
+        // 按 mode 的判断 —— 两处规则早晚会不一致。
+        AdService.instance.applyFromGate(
+          data['adsEnabled'],
+          data['placements'],
+          data['webviewAllowlist'],
+        );
+      }
       if (data is Map && data['mode'] == 'B') {
         final url = data['url'];
         // 非空之外还必须真的能解析成 http(s) 地址，对齐 decktallypro 的
@@ -141,9 +170,12 @@ class GateService {
             return (v is String && v.isNotEmpty) ? v : null;
           }
 
-          int n(String k, int fallback, int lo, int hi) {
+          // 频次上限藏在 popup.frequencyCap 下，和 popups[] 每一条的形状一致。
+          int cap(String k, int fallback, int lo, int hi) {
             if (popup is! Map) return fallback;
-            final v = popup[k];
+            final c = popup['frequencyCap'];
+            if (c is! Map) return fallback;
+            final v = c[k];
             if (v is! num) return fallback;
             final i = v.toInt();
             return (i < lo || i > hi) ? fallback : i;
@@ -155,7 +187,9 @@ class GateService {
             popupTitle: s('title'),
             popupBody: s('body'),
             popupImageUrl: s('imageUrl'),
-            popupCountdownSeconds: n('countdownSeconds', 5, 0, 15),
+            popupCtaLabel: s('ctaLabel'),
+            popupMaxPerDay: cap('maxPerDay', 0, 0, 50),
+            popupMinSecondsBetween: cap('minSecondsBetween', 0, 0, 86400),
           );
         }
       }
