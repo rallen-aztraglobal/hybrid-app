@@ -110,7 +110,11 @@ func (h *Handler) Register(e *echo.Echo) {
 	api.PUT("/listings/:id/domains", h.SetListingDomains, need(perm.ListingEdit))
 	api.PUT("/listings/:id/gate", h.SetListingGate, need(perm.ListingGate))
 	api.POST("/listings/:id/gate/test", h.TestListingGate, need(perm.ListingGate)) // 后台试算判定
-	api.GET("/listings/:id/gate/logs", h.ListGateLogs, need(perm.PageListings))    // 判定流水排查
+	// 广告位配置算编辑上架包，不单独开权限位：能改包的人就能改它投什么广告。
+	api.GET("/listings/:id/ads", h.GetListingAds, need(perm.PageListings))
+	api.PUT("/listings/:id/ads", h.SetListingAds, need(perm.ListingEdit))
+	api.POST("/listings/ad-image", h.UploadListingAdImage, need(perm.ListingEdit))
+	api.GET("/listings/:id/gate/logs", h.ListGateLogs, need(perm.PageListings)) // 判定流水排查
 
 	// 上架包推送（复用推送管线，但强制只发 B 面设备；独立 Firebase 项目）。
 	api.GET("/push/listing-campaigns", h.ListListingCampaigns, need(perm.PagePush))

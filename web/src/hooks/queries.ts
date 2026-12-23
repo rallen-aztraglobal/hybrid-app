@@ -4,6 +4,7 @@ import {
   buildApi,
   channelApi,
   deviceApi,
+  listingAdsApi,
   listingApi,
   listingCampaignApi,
   permsApi,
@@ -23,6 +24,7 @@ import type {
   ChannelInput,
   DeviceFilter,
   DomainEntry,
+  ListingAds,
   ListingCampaignInput,
   ListingCampaignSendResult,
   ListingInput,
@@ -57,6 +59,7 @@ export const qk = {
   signingKeys: ['signing-keys'] as const,
   listings: ['listings'] as const,
   listingGateLogs: (id: string) => ['listings', id, 'gateLogs'] as const,
+  listingAds: (id: string) => ['listings', id, 'ads'] as const,
   listingCampaigns: ['push', 'listing-campaigns'] as const,
   permsCatalog: ['perms', 'catalog'] as const,
   popupPositions: ['popups', 'positions'] as const,
@@ -393,6 +396,26 @@ export function useSendListingCampaign() {
   });
 }
 
+// ——— 上架包广告位配置 ———
+
+export function useListingAds(id: string | null) {
+  return useQuery({
+    queryKey: id ? qk.listingAds(id) : ['listings', 'none', 'ads'],
+    queryFn: () => listingAdsApi.get(id!),
+    enabled: !!id,
+  });
+}
+
+export function useSaveListingAds() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, cfg }: { id: string; cfg: ListingAds }) => listingAdsApi.save(id, cfg),
+    onSuccess: (_d, { id }) => {
+      void qc.invalidateQueries({ queryKey: qk.listingAds(id) });
+    },
+  });
+}
+
 // =========================================================================
 // RBAC：权限点清单 + 角色 + 用户（10-rbac.md）
 // =========================================================================
@@ -419,6 +442,10 @@ export function useSaveRole() {
       void refreshMe();
     },
   });
+}
+
+export function useUploadAdImage() {
+  return useMutation({ mutationFn: (file: File) => listingAdsApi.uploadImage(file) });
 }
 
 export function useDeleteRole() {

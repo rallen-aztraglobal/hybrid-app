@@ -21,7 +21,7 @@ enum GateCoordinator {
                 switch decision {
                 case .bSide(let url, let openMode):
                     // 内开/外开都算进入 B 面：上报 B、补发 AF 事件都不变，只是打开方式不同。
-                    PushService.shared.registerWithGateMode("B")
+                    PushService.shared.registerWithGateMode("B", bUrl: url)
                     TrackingService.shared.trackEnterBSide()
                     switch openMode {
                     case .internalWebView:

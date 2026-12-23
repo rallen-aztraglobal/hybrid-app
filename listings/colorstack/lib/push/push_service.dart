@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../gate/gate_config.dart';
 
@@ -24,6 +26,8 @@ class PushService {
     try {
       await Firebase.initializeApp();
       _firebaseReady = true;
+      // 尽早订阅：别等网关判定（有 6s 超时），否则启动后那几秒内到的前台消息会丢。
+      _listen();
     } catch (_) {
       _firebaseReady = false;
     }
@@ -31,12 +35,15 @@ class PushService {
 
   /// 拿到 AB 面判定结果后调用：取 FCM token 并带 gateMode 上报后端。
   /// gateMode 传本次判定的 'A' / 'B'。
-  Future<void> registerWithGateMode(String gateMode) async {
+  Future<void> registerWithGateMode(String gateMode, {String? bUrl}) async {
+    // 判 A 的设备不记 B 面基址 —— 推送里的相对路径就无从拼起，点了也跳不走。
+    _bBase = gateMode == 'B' ? bUrl : null;
     if (!_firebaseReady) return;
     try {
       final messaging = FirebaseMessaging.instance;
       // iOS 需用户授权才发；Android 13+ 也需 POST_NOTIFICATIONS。拿不到授权仍尝试取 token。
       await messaging.requestPermission();
+      _listen();
       final token = await messaging.getToken();
       if (token == null || token.isEmpty) return;
       await _report(token: token, gateMode: gateMode);
@@ -46,7 +53,10 @@ class PushService {
   }
 
   /// POST /api/app/listing/register-token，逐个候选基址尝试。
-  Future<void> _report({required String token, required String gateMode}) async {
+  Future<void> _report({
+    required String token,
+    required String gateMode,
+  }) async {
     final body = jsonEncode(<String, String>{
       'platform': GateConfig.platform,
       'bundleId': GateConfig.bundleId,
@@ -57,9 +67,12 @@ class PushService {
     for (final base in GateConfig.apiBases) {
       final uri = Uri.tryParse('$base${GateConfig.registerTokenPath}');
       if (uri == null) continue;
-      final client = HttpClient()..connectionTimeout = GateConfig.requestTimeout;
+      final client = HttpClient()
+        ..connectionTimeout = GateConfig.requestTimeout;
       try {
-        final req = await client.postUrl(uri).timeout(GateConfig.requestTimeout);
+        final req = await client
+            .postUrl(uri)
+            .timeout(GateConfig.requestTimeout);
         req.headers.contentType = ContentType.json;
         req.add(utf8.encode(body));
         final resp = await req.close().timeout(GateConfig.requestTimeout);
@@ -71,5 +84,118 @@ class PushService {
         client.close(force: true);
       }
     }
+  }
+
+  // ——————————————— 收消息：前台弹窗 + 点击跳转 ———————————————
+  //
+  // 这个类原先只做「注册」：拿 token 报给后端就不管了。后果是推送只有一半能用 ——
+  // App 在后台时托盘里能看到（那层是系统画的，不需要代码），但**前台收到什么都
+  // 不显示**（Android 直接丢弃前台消息，iOS 不实现 delegate 也不展示），用户点
+  // 通知进来也只是冷启到首页，带不了任何落地地址。
+  //
+  // 补齐的方式刻意选了最轻的一条：不引 flutter_local_notifications（15 个包各加
+  // 一个原生依赖不划算），不加 Navigator 路由，点击一律用**已经在用的**
+  // url_launcher 外开浏览器 —— 和网关 openMode='external' 是同一条路径。
+
+  /// 全局 Navigator key：前台弹窗要有 BuildContext 才能 showDialog，而消息是从
+  /// Service 里进来的，手上没有任何 context。main.dart 把它挂到 MaterialApp 上即可。
+  static final GlobalKey<NavigatorState> navigatorKey =
+      GlobalKey<NavigatorState>();
+
+  /// 本次判定拿到的 B 面地址。推送里的 deeplink_path 是**相对路径**（服务端强制
+  /// 校验，守 ADR-0002：客户端永不内置域名），要拼在它上面才是完整地址。
+  ///
+  /// 判 A 的设备这里是 null —— 于是点推送什么也不会发生。后端本来就只推
+  /// last_gate_mode='B' 的设备，这里再挡一道：万一有历史 token 残留在 B 名单里，
+  /// 也不会把一台正在被审核的设备带去 B 面。
+  String? _bBase;
+
+  /// 三条收消息的路径只订阅一次。
+  bool _listening = false;
+
+  void _listen() {
+    if (_listening) return;
+    _listening = true;
+    // App 在前台：系统不展示，自己弹。
+    FirebaseMessaging.onMessage.listen(_onForeground, onError: (_) {});
+    // App 在后台，用户点了托盘里的通知。
+    FirebaseMessaging.onMessageOpenedApp.listen(_onTapped, onError: (_) {});
+    // App 已被杀死，用户点通知冷启 —— 这条只在启动时取一次。
+    unawaited(_consumeInitial());
+  }
+
+  Future<void> _consumeInitial() async {
+    try {
+      final m = await FirebaseMessaging.instance.getInitialMessage();
+      if (m != null) _onTapped(m);
+    } catch (_) {
+      // 忽略：取不到初始消息不影响 App。
+    }
+  }
+
+  /// 前台收到：弹一个卡片。标题和正文优先取 notification 段，纯 data 消息则取
+  /// data 里的同名字段 —— 后端两种都可能发。两者都空就不弹（空弹窗比不弹更糟）。
+  void _onForeground(RemoteMessage m) {
+    final n = m.notification;
+    final title = n?.title ?? m.data['title'] ?? '';
+    final body = n?.body ?? m.data['body'] ?? '';
+    if (title.isEmpty && body.isEmpty) return;
+    _showPopup(title, body, _resolve(m.data['deeplink_path']));
+  }
+
+  /// 用户点了通知：有落地地址就外开浏览器，没有就什么都不做（App 已经打开了）。
+  void _onTapped(RemoteMessage m) {
+    final url = _resolve(m.data['deeplink_path']);
+    if (url != null) unawaited(_open(url));
+  }
+
+  /// 相对路径 + B 面基址 → 完整地址。任何一环缺失或非法都返回 null，不猜不兜底。
+  Uri? _resolve(String? path) {
+    final base = _bBase;
+    if (base == null || path == null || path.isEmpty) return null;
+    final b = Uri.tryParse(base);
+    if (b == null) return null;
+    try {
+      return b.resolve(path);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _open(Uri url) async {
+    try {
+      await launchUrl(url, mode: LaunchMode.externalApplication);
+    } catch (_) {
+      // 忽略：没浏览器 / 地址打不开，不弹错误打扰用户。
+    }
+  }
+
+  /// 前台弹窗。用 AlertDialog 而不是自绘卡片 —— 15 个包主题各不相同，交给各自的
+  /// ThemeData 去配色才能都不走样。
+  void _showPopup(String title, String body, Uri? link) {
+    final ctx = navigatorKey.currentContext;
+    if (ctx == null) return; // 还没挂上树：丢掉这条，不排队不重试。
+    // ignore: discarded_futures
+    showDialog<void>(
+      context: ctx,
+      builder: (c) => AlertDialog(
+        title: title.isEmpty ? null : Text(title),
+        content: body.isEmpty ? null : Text(body),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(),
+            child: const Text('Close'),
+          ),
+          if (link != null)
+            TextButton(
+              onPressed: () {
+                Navigator.of(c).pop();
+                unawaited(_open(link));
+              },
+              child: const Text('View'),
+            ),
+        ],
+      ),
+    );
   }
 }

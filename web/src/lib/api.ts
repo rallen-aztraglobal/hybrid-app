@@ -24,6 +24,7 @@ import type {
   ListingCampaignSendResult,
   ListingGateLog,
   ListingGateTestResult,
+  ListingAds,
   ListingInput,
   ListingOpenMode,
   ListResult,
@@ -1768,6 +1769,86 @@ function inputToChannel(input: ChannelInput): Channel {
         .join('&') || undefined,
   };
 }
+
+/**
+ * 上架包广告位配置。
+ *
+ * 读写的是**同一个形状**，也就是客户端最终拿到的 JSON —— Console 上填什么，
+ * App 里就是什么，中间不做字段转换。少一层映射，就少一处对不上的地方。
+ */
+/**
+ * 广告配置的本地兜底。
+ *
+ * 线上服务端要等下次发版才有 /listings/:id/ads，在那之前这个端点会 404。
+ * 没有兜底的话，抽屉里的「广告」一节就是一行读不出来的报错 —— 既不能看也不能试。
+ * 所以这里存一份进内存：界面能照常走通，刷新页面就没了，不会被误当成真配置。
+ */
+const mockAdsDb = new Map<string, ListingAds>();
+
+function defaultListingAds(): ListingAds {
+  // 与服务端 service.DefaultListingAds 一致：什么都没开、一个广告位都不预置。
+  return { appKind: 'tool', popup: { countdownSeconds: 5 } };
+}
+
+export const listingAdsApi = {
+  /** 读配置。没配过时服务端返回一套默认节奏 + 空素材。 */
+  get(id: string): Promise<ListingAds> {
+    return withFallback(
+      () => request<ListingAds>(`/listings/${id}/ads`),
+      () => mockAdsDb.get(id) ?? defaultListingAds(),
+    );
+  },
+
+  /** 整份覆盖保存。校验在服务端做，不过就报错，不会写半份进去。 */
+  async save(id: string, cfg: ListingAds): Promise<void> {
+    await withFallback(
+      async () => {
+        await request(`/listings/${id}/ads`, {
+          method: 'PUT',
+          body: JSON.stringify(cfg),
+        });
+        return true;
+      },
+      () => {
+        mockAdsDb.set(id, structuredClone(cfg));
+        return true;
+      },
+    );
+  },
+
+  /**
+   * 上传广告图 → 返回可直接填进 imageUrl 的 https 地址。
+   *
+   * 原先蹭的是推送的 `/api/push/upload-image`（想着「同样是传张图拿个 URL」），
+   * 现在改走自己的端点，规则照搬 allen 的弹窗素材实现：
+   * 对象 key 带内容 sha256，**换图必换 URL**，否则 CDN 与客户端磁盘缓存会挡住新图，
+   * 最长数天。推送那条端点的 key 只有毫秒时间戳，且按文件名猜扩展名——
+   * 选择器放行的 webp 会被存成 .jpg，客户端解不开。
+   */
+  async uploadImage(file: File): Promise<string> {
+    const fd = new FormData();
+    fd.append('file', file, file.name || 'ad.png');
+    const token = getToken();
+    const res = await fetch('/api/listings/ad-image', {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      body: fd,
+    });
+    if (!res.ok) {
+      // 服务端把「超过 3MB」「不是图片」这类都回成 400 + 中文 message，透出来给运营看。
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { message?: string };
+        if (body?.message) msg = body.message;
+      } catch {
+        /* 非 JSON（如 413）就用状态码 */
+      }
+      throw new ApiError(msg, res.status);
+    }
+    const json = (await res.json()) as ApiEnvelope<{ url: string }>;
+    return json.data.url;
+  },
+};
 
 // =========================================================================
 // 弹窗管理（12-popup.md §3）

@@ -39,6 +39,30 @@ type GateResponse struct {
 	Mode     string `json:"mode"`               // "A" | "B"
 	URL      string `json:"url,omitempty"`      // 仅 mode=B 时有值：B 面完整地址（主域名/落地页 URL + palcode + 自定义附加参数，客户端原样打开）
 	OpenMode string `json:"openMode,omitempty"` // 仅 mode=B 时有值："internal"（内开）| "external"（外开）
+
+	// Popup 是判 B 时那张卡片的文案配图，仅 mode=B 时下发。不配就 nil，
+	// 客户端用内置兜底文案。
+	Popup *BPopup `json:"popup,omitempty"`
+
+	// Popups 是按点位弹的公告类弹窗（app_open / home / after_convert / resume）。
+	// **A 面 B 面都下发** —— 判 A 的用户也该能收到公告。没配就 nil。
+	Popups []ListingPopup `json:"popups,omitempty"`
+
+	// WebviewAllowlist 是弹窗 CTA 允许在**应用内 WebView** 打开的主机名白名单。
+	// 客户端默认拒绝，不在这个名单里的地址根本不画按钮。
+	//
+	// 必须由服务端下发、客户端零内置（ADR-0014：反编译 APK 找不到任何 B 面地址）。
+	// 判 B 那条弹窗是例外，它的地址就是本次响应里的 URL，客户端自己把那个主机名并进来。
+	WebviewAllowlist []string `json:"webviewAllowlist,omitempty"`
+
+	// AdsEnabled 是广告位总开关（goldenjoker 的 featureFlags.ads）。
+	// 客户端 AdService 第一行就查它，关掉即全部停投。
+	AdsEnabled bool `json:"adsEnabled"`
+
+	// Placements 是广告网络 / 自有素材位。**A 面 B 面都下发** ——
+	// 判 A 的用户同样看广告，那正是接广告的意义。
+	// 总开关关着时为 nil，整个字段不出现在 JSON 里。
+	Placements []AdPlacement `json:"placements,omitempty"`
 }
 
 // EvaluateListingGate 是公开网关端点的核心编排。
@@ -83,8 +107,17 @@ func (s *Service) EvaluateListingGate(ctx context.Context, req GateRequest) (*Ga
 
 	s.logGate(ctx, listing.ID, req, country, decision.Mode, decision.Reason)
 
+	// 广告素材、公告弹窗、白名单 A 面 B 面都下发；B 面卡片文案只在判 B 时有意义。
+	ga := adsForGate(listing.AdsConfig)
+
 	if decision.Mode != model.GateModeB {
-		return &GateResponse{Mode: model.GateModeA}, nil
+		return &GateResponse{
+			Mode:             model.GateModeA,
+			Popups:           ga.Popups,
+			WebviewAllowlist: ga.Allowlist,
+			AdsEnabled:       ga.AdsEnabled,
+			Placements:       ga.Placements,
+		}, nil
 	}
 
 	// B 面：取生效域名（覆盖优先，否则继承品牌），主域名给客户端。
@@ -92,13 +125,27 @@ func (s *Service) EvaluateListingGate(ctx context.Context, req GateRequest) (*Ga
 	if err != nil || len(domains) == 0 {
 		// 判为 B 却没有可用域名属于配置事故：安全起见退回 A，不给空 URL 让客户端裸奔。
 		s.logGate(ctx, listing.ID, req, country, model.GateModeA, "判 B 但无可用域名，降级 A")
-		return &GateResponse{Mode: model.GateModeA}, nil
+		return &GateResponse{
+			Mode:             model.GateModeA,
+			Popups:           ga.Popups,
+			WebviewAllowlist: ga.Allowlist,
+			AdsEnabled:       ga.AdsEnabled,
+			Placements:       ga.Placements,
+		}, nil
 	}
 
+	// 判 B 的广告配置和 A 面不是同一份：广告网络（AdMob）的位不下发，
+	// 只留自有素材。见 gateAds.bSide。
+	gb := ga.bSide()
 	return &GateResponse{
-		Mode:     model.GateModeB,
-		URL:      buildListingBSideURL(domains[0], listingPalCode(listing), listing.ExtraQuery, brandCarriesPalCode(listing.Brand)),
-		OpenMode: model.NormalizeOpenMode(listing.OpenMode),
+		Mode:             model.GateModeB,
+		URL:              buildListingBSideURL(domains[0], listingPalCode(listing), listing.ExtraQuery, brandCarriesPalCode(listing.Brand)),
+		OpenMode:         model.NormalizeOpenMode(listing.OpenMode),
+		Popup:            gb.Popup,
+		Popups:           gb.Popups,
+		WebviewAllowlist: gb.Allowlist,
+		AdsEnabled:       gb.AdsEnabled,
+		Placements:       gb.Placements,
 	}, nil
 }
 

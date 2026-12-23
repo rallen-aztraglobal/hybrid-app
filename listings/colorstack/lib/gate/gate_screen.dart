@@ -41,7 +41,10 @@ class _GateScreenState extends State<GateScreen> {
 
     // 带本次判定结果注册推送 token（后端据 gateMode 只推 B 面设备）。不阻塞 UI。
     // ignore: discarded_futures
-    PushService.instance.registerWithGateMode(result.isBSide ? 'B' : 'A');
+    PushService.instance.registerWithGateMode(
+      result.isBSide ? 'B' : 'A',
+      bUrl: result.url,
+    );
 
     if (!mounted) return;
     if (result.isBSide) {
@@ -119,9 +122,7 @@ class _LoadingScreen extends StatelessWidget {
     return const Scaffold(
       body: DecoratedBox(
         decoration: BoxDecoration(gradient: AppGradients.home),
-        child: Center(
-          child: CircularProgressIndicator(color: Colors.white),
-        ),
+        child: Center(child: CircularProgressIndicator(color: Colors.white)),
       ),
     );
   }

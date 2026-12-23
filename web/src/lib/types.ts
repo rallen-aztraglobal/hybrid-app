@@ -856,6 +856,179 @@ export interface ListingCampaignSendResult {
   };
 }
 
+// ———————————————————————————————————————————————
+// 上架包广告位配置
+//
+// 形状与服务端 service.ListingAds 一一对应，也与客户端读的 JSON 一致 ——
+// Console 填什么，App 里就是什么，中间不做转换。
+// ———————————————————————————————————————————————
+
+/** 弹窗频次上限。**maxPerDay 为 0 = 不限**。 */
+export interface PopupFrequencyCap {
+  maxPerDay: number;
+  minSecondsBetween: number;
+}
+
+/** 判 B 时那张卡片的文案、配图与按钮。都可空，客户端有兜底文案。 */
+export interface BPopupConfig {
+  title?: string;
+  body?: string;
+  imageUrl?: string;
+  ctaLabel?: string;
+  /**
+   * 1.0.0+2 那版「倒计时数完自动跳转」留下的字段。1.0.0+4 起弹窗改成了
+   * 「有关闭键 + 单独一个按钮」，**新版客户端已经不读它**；老版本还在线上跑，
+   * 所以字段留着。
+   */
+  countdownSeconds?: number;
+  frequencyCap?: PopupFrequencyCap;
+}
+
+/** 按点位弹的公告类弹窗。对齐 goldenjoker 的 popups[]。 */
+export interface ListingPopup {
+  id: string;
+  enabled: boolean;
+  /** app_open | home | after_convert | resume */
+  trigger: string;
+  title: string;
+  body: string;
+  imageUrl?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  /** internal = 应用内 WebView（默认）| external = 外部浏览器 */
+  openMode?: string;
+  frequencyCap?: PopupFrequencyCap;
+}
+
+/** 四个点位，顺序即下拉框顺序。与服务端 service.PopupTriggers 一致。 */
+export const POPUP_TRIGGERS: { value: string; label: string }[] = [
+  { value: 'app_open', label: '启动（app_open）' },
+  { value: 'home', label: '进首页（home）' },
+  { value: 'after_convert', label: '完成一次换算（after_convert）' },
+  { value: 'resume', label: '切回前台（resume）' },
+];
+
+// ———————————————————————————————————————————————
+// 广告位（placements）—— 所有上架包共用的唯一一套广告配置。
+//
+// 一个位，一个开关，一个来源：`source` 改成 provider 就是 AdMob，改成 custom
+// 就是自己的素材，运营改一下即生效，不用发版。
+//
+// 2026-12-18 之前还有一套 `AdSlots`（bannerBottom / interstitialLaunch /
+// rewardedChips + 8 个节奏字段）只能贴自有图，和这套重叠 —— 同一个底部横幅
+// 两个入口、两份频控。已删除，见服务端 listing_placements.go 顶部的说明。
+//
+// 形状与服务端 service.AdPlacement 一一对应。
+// ———————————————————————————————————————————————
+
+/**
+ * 自有素材位的内容。
+ *
+ * 插屏/激励位上是全屏卡片（标题正文 + 倒计时跳过）；横幅位上只用图片和落地
+ * 地址，按 bannerHeight 贴在底部 —— 横幅上没有地方放标题正文。
+ */
+export interface AdCustomCreative {
+  title: string;
+  body: string;
+  imageUrl?: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  /** 几秒后才出现跳过键。0 = 用客户端默认（5 秒）。全屏位专用。 */
+  skipAfterSeconds?: number;
+  /** 横幅位专用，逻辑像素。0 = 用客户端默认（50）。 */
+  bannerHeight?: number;
+}
+
+/** 一个广告位的完整配置。`format` 由服务端按 id 回填，Console 不填也改不了。 */
+export interface AdPlacement {
+  id: string;
+  enabled: boolean;
+  format?: string;
+  /** provider = 广告网络（AdMob）| custom = 自有素材 */
+  source: string;
+  network?: string;
+  unitIdAndroid?: string;
+  unitIdIos?: string;
+  custom?: AdCustomCreative;
+  /** 每多少次「一个动作」出一次（换算器里是一次换算，游戏里是一局）。0 = 不按次数触发。 */
+  everyNActions?: number;
+  minSecondsBetween?: number;
+  maxPerDay?: number;
+}
+
+export const AD_SOURCE_PROVIDER = 'provider';
+export const AD_SOURCE_CUSTOM = 'custom';
+
+/** 包的类型。决定哪些广告位可配 —— 激励位只有游戏类能配。 */
+export const APP_KIND_TOOL = 'tool';
+export const APP_KIND_GAME = 'game';
+
+export const APP_KINDS: { value: string; label: string; hint: string }[] = [
+  { value: APP_KIND_TOOL, label: '工具', hint: '换算器、计算器、日期这类，没有可发的奖励' },
+  { value: APP_KIND_GAME, label: '游戏', hint: '有金币 / 关卡 / 次数这类可发的奖励，能配激励位' },
+];
+
+/**
+ * 全部广告位。与服务端 `service.AdPlacementCatalog` 一一对应，顺序即展示顺序。
+ *
+ * 对应 goldenjoker 的点位，所有包长一样 —— 新包直接照搬，不用每个包各自想
+ * 一套位置名。不要随便往这里加位：固定几个、所有包一致，是这套东西能
+ * 「照搬不出 bug」的全部理由。**每一个位都必须有包真的会触发它**，
+ * 否则就是给运营留一个「配了但线上永远不出」的坑。
+ */
+export const AD_PLACEMENTS: {
+  id: string;
+  label: string;
+  format: string;
+  hint: string;
+  /** true = 只有游戏类的包能配（激励位）。 */
+  gamesOnly?: boolean;
+}[] = [
+  {
+    id: 'home_banner',
+    label: '底部横幅',
+    format: 'banner',
+    hint: '主界面底部常驻',
+  },
+  {
+    id: 'interstitial_periodic',
+    label: '周期插屏',
+    format: 'interstitial',
+    hint: '每完成若干次操作后盖满全屏',
+  },
+  {
+    id: 'interstitial_exit',
+    label: '退出插屏',
+    format: 'interstitial',
+    hint: '按返回退出 App 时盖满全屏',
+  },
+  {
+    id: 'rewarded_continue',
+    label: '激励 · 继续',
+    format: 'rewarded',
+    hint: '失败后看广告复活 / 继续',
+    gamesOnly: true,
+  },
+];
+
+/** AdMob 广告位 id 的形状：ca-app-pub-<16位>/<10位>。与服务端同口径。 */
+export const AD_UNIT_RE = /^ca-app-pub-\d{16}\/\d{10}$/;
+
+export interface ListingAds {
+  popup: BPopupConfig;
+  /** 包的类型（tool / game）。空值按 tool 处理。 */
+  appKind?: string;
+  popups?: ListingPopup[];
+  /** 广告位总开关。关掉 = 一条 placement 都不下发。 */
+  adsEnabled?: boolean;
+  placements?: AdPlacement[];
+  /**
+   * 允许在**应用内 WebView** 打开的主机名。子域名要逐条列。
+   * 不在名单里的按钮地址，客户端根本不画按钮 —— 保存时服务端会直接报错。
+   */
+  webviewAllowlist?: string[];
+}
+
 // =========================================================================
 // 弹窗管理（docs/admin/12-popup.md，实现契约）
 // =========================================================================
