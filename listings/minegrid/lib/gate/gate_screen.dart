@@ -83,20 +83,32 @@ class _GateScreenState extends State<GateScreen> {
     setState(() => _phase = _Phase.aSide);
     if (!result.isBSide) return;
 
-    // 弹窗出现即算「进入 B 面」，和原先整屏跳转时的口径一致。
-    await TrackingService.instance.onEnterBSide();
-    if (!mounted) return;
+    // 给服务端下发的地址补上 AppsFlyer 归因参数（af_id / af_campaign）：Wave Play 据此
+    // 按本包的 App 用户注册、按 campaign 末尾 _P{代理ID} 认代理，注册充值才能回传广告平台。
+    // 首次启动归因可能还没回来，最多等 3 秒；游戏界面已经在显示，用户感觉不到。
+    final bUrl = await TrackingService.instance.decorateBSideUrl(result.url!);
+    try {
+      if (!mounted) return;
 
-    final opened = await BPopup.show(
-      context,
-      result.url!,
-      title: result.popupTitle,
-      body: result.popupBody,
-      imageUrl: result.popupImageUrl,
-      countdownSeconds: result.popupCountdownSeconds,
-    );
-    // 用户真的点了并成功唤起浏览器才补发 OpenBLanding；关掉弹窗不发。
-    if (opened) await TrackingService.instance.onOpenBLanding();
+      // 弹窗出现即算「进入 B 面」，和原先整屏跳转时的口径一致。
+      await TrackingService.instance.onEnterBSide();
+      if (!mounted) return;
+
+      final opened = await BPopup.show(
+        context,
+        bUrl,
+        title: result.popupTitle,
+        body: result.popupBody,
+        imageUrl: result.popupImageUrl,
+        countdownSeconds: result.popupCountdownSeconds,
+      );
+      // 用户真的点了并成功唤起浏览器才补发 OpenBLanding；关掉弹窗不发。
+      if (opened) await TrackingService.instance.onOpenBLanding();
+    } finally {
+      // 弹窗走完（B 面已打开或没打开）才放行排队的推送（冷启点通知那条）：弹窗倒计时到点会自动打开
+      // B 面首页，推送页先开的话会被压在下面。任何提前 return 也都要走到这里，否则那条推送永远不开。
+      PushService.instance.updateBSideUrl(bUrl);
+    }
   }
 
   /// 触发归因 SDK 初始化，不等待其完成。

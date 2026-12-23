@@ -7,6 +7,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../gate/b_side_url.dart';
 import '../gate/gate_config.dart';
 
 /// FCM 推送接入：初始化 Firebase、取 token、随「最近一次 AB 面判定结果」上报后端，
@@ -58,6 +59,8 @@ class PushService {
     _pendingGateMode = gateMode;
     // 判 A 的设备不记 B 面基址 —— 推送里的相对路径就无从拼起，点了也跳不走。
     _bBase = gateMode == 'B' ? bUrl : null;
+    // 判 A 基址到此就定了（没有）；判 B 还要等补上归因参数，见 updateBSideUrl。
+    if (_bBase == null) _settleBase();
     // 带超时地等初始化收尾（main 里只触发未等待）。超时/失败都直接放弃推送。
     try {
       await _initFuture?.timeout(GateConfig.requestTimeout);
@@ -150,6 +153,13 @@ class PushService {
   /// 也不会把一台正在被审核的设备带去 B 面。
   String? _bBase;
 
+  /// 基址是否已定：判 A，或判 B 且补完归因参数。之前点开的推送先存在 [_pendingTap]。
+  bool _baseSettled = false;
+
+  /// 基址定下来之前用户点开的那条推送。冷启点通知时 getInitialMessage 在 Firebase 初始化后
+  /// 立刻就回来，比网关判定（最长 6s）+ 等归因（最长约 4s）早得多，不存着就丢了。只留最后一条。
+  RemoteMessage? _pendingTap;
+
   /// 三条收消息的路径只订阅一次。
   bool _listening = false;
 
@@ -180,26 +190,43 @@ class PushService {
     final title = n?.title ?? m.data['title'] ?? '';
     final body = n?.body ?? m.data['body'] ?? '';
     if (title.isEmpty && body.isEmpty) return;
-    _showPopup(title, body, _resolve(m.data['deeplink_path']));
+    _showPopup(title, body, m.data['deeplink_path']);
   }
 
   /// 用户点了通知：有落地地址就外开浏览器，没有就什么都不做（App 已经打开了）。
+  /// 基址还没定就先存着，定了再开（见 [_pendingTap]）。
   void _onTapped(RemoteMessage m) {
+    if (!_baseSettled) {
+      _pendingTap = m;
+      return;
+    }
     final url = _resolve(m.data['deeplink_path']);
     if (url != null) unawaited(_open(url));
   }
 
-  /// 相对路径 + B 面基址 → 完整地址。任何一环缺失或非法都返回 null，不猜不兜底。
+  /// 判 B 后补上归因参数的 B 面地址（见 TrackingService.decorateBSideUrl）。
+  /// 推送点开的页面以它为基址，才会带上 af_id / af_campaign。判 A 的设备不更新。
+  void updateBSideUrl(String url) {
+    if (_bBase != null) _bBase = url;
+    _settleBase();
+  }
+
+  /// 基址定了：补开之前存着的那条推送。判 A 时 _resolve 返回 null，存的那条就此作废。
+  void _settleBase() {
+    _baseSettled = true;
+    final m = _pendingTap;
+    _pendingTap = null;
+    if (m != null) _onTapped(m);
+  }
+
+  /// 相对路径 + B 面基址 → 完整地址，并带上基址的参数（见 resolveAgainstBSide）。
+  /// 任何一环缺失或非法都返回 null，不猜不兜底。
   Uri? _resolve(String? path) {
     final base = _bBase;
     if (base == null || path == null || path.isEmpty) return null;
     final b = Uri.tryParse(base);
     if (b == null) return null;
-    try {
-      return b.resolve(path);
-    } catch (_) {
-      return null;
-    }
+    return resolveAgainstBSide(b, path);
   }
 
   Future<void> _open(Uri url) async {
@@ -212,7 +239,11 @@ class PushService {
 
   /// 前台弹窗。用 AlertDialog 而不是自绘卡片 —— 15 个包主题各不相同，交给各自的
   /// ThemeData 去配色才能都不走样。
-  void _showPopup(String title, String body, Uri? link) {
+  ///
+  /// 「View」的地址在点的时候才拼：弹窗可能出现在等归因的那几秒里，到用户点时基址多半已补上
+  /// af_id / af_campaign。弹窗出现时就拼不出地址的（判 A、判定之前）不给「View」。
+  void _showPopup(String title, String body, String? path) {
+    final hasLink = _resolve(path) != null;
     final ctx = navigatorKey.currentContext;
     if (ctx == null) return; // 还没挂上树：丢掉这条，不排队不重试。
     // ignore: discarded_futures
@@ -226,11 +257,12 @@ class PushService {
             onPressed: () => Navigator.of(c).pop(),
             child: const Text('Close'),
           ),
-          if (link != null)
+          if (hasLink)
             TextButton(
               onPressed: () {
                 Navigator.of(c).pop();
-                unawaited(_open(link));
+                final link = _resolve(path);
+                if (link != null) unawaited(_open(link));
               },
               child: const Text('View'),
             ),

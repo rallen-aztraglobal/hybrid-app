@@ -53,6 +53,39 @@ grep -rn "^import .*gate/" lib/logic lib/screens lib/widgets lib/storage \
 
 **CN / US 硬编码强制 A 面**，这一条在服务端。
 
+## 归因带入 B 面（推 Wave Play，2026-12-23，同步自 UnitShift）
+
+判 B 后、弹窗之前，客户端给服务端下发的地址**追加两个参数**（`lib/gate/b_side_url.dart`
+`withAttribution`，由 `TrackingService.decorateBSideUrl` 调用）：
+
+| 参数 | 值 | 用途 |
+| --- | --- | --- |
+| `af_id` | 本次安装的 AppsFlyer ID（`getAppsFlyerUID`） | Wave Play 按本包的 App 用户注册；ad-system 用它把注册、充值以 S2S 回传本包的 AppsFlyer App |
+| `af_campaign` | AppsFlyer 安装归因的 `campaign`（仅 Non-organic） | Wave Play 按末尾 `_P{代理ID}` 认代理，优先于地址上的 `palcode` / `pid` |
+
+- 只带 AppsFlyer 自己的 ID，不带 GAID。
+- 首次启动安装归因要 1–3 秒才回来：先取 AF ID（单独 1 秒超时），再等归因最多 3 秒，到点有什么带什么。
+  Android 上归因失败时插件不回调，只能等满超时。拿到过一次就连同当时的 AF ID 一起缓存
+  （`minegrid_af_campaign` / `minegrid_af_conversion_known` / `minegrid_af_conversion_af_id`），之后启动不再等；
+  缓存里的 AF ID 与本次不同（卸载重装后被自动备份恢复）就不认，免得旧 campaign 配新安装。此时游戏界面已在显示（判 B 也先进本体再弹窗），用户无感。
+- 自然量没有 `af_campaign`，只带 `af_id`，代理按地址上原有的 `palcode`（Console 里本包的 PAL_CODE）。
+- 推送点开的页面以补过参数的地址为基址，并**保留基址参数**（`resolveAgainstBSide`）。推送给的是外站绝对地址时不带归因参数。
+  地址补完之前点开的推送（冷启点通知、或等归因的那几秒）先存着，补完再打开；判 A 则作废。
+- 排队的推送在 **B 面弹窗走完之后**才放行（`gate_screen.dart` 的 `finally`）：弹窗倒计时到点会自动打开 B 面首页，
+  推送页先开的话会被压在下面。
+- 「进入 B 面」「打开 B 面」和广告埋点的上报各限 2 秒（`_reportTimeout`，同步自 UnitShift）：AppsFlyer 被运营商挡掉时
+  `logEvent` 会一直悬着，没有上限的话 B 面弹窗永远不出现。
+- 补参数、推送排队、上报超时与 UnitShift 同一套（`listings/unitshift/README_GATE.md` 同名一节），改动时几个包一起改。
+
+上线前要配（每个包各一次，与 UnitShift 相同）：
+
+1. ad-system「平台配置」→ 站点 waveplay → 新建 AppsFlyer App 凭证：App ID `com.pinehollow.minegrid5083`，S2S Key 与 WP 那条相同，
+   **不设默认**，回调共享密钥留空。（「测试连通性」目前对所有 AppsFlyer 凭证都报 invalid message format，是测试本身的问题，可忽略。）
+2. AppsFlyer 切到本包 → 导出 → API访问权限 → Push API → 添加端点：地址与 UnitShift 的相同
+   （ad-system 仓库 `deploy/secrets/appsflyer-push-api.md`，不进 git）；事件勾激活（非自然 + 自然）、再互动、再归因，
+   三个应用内事件不勾。没配的话，本包用户的注册、充值会发到 WP 自己的 AppsFlyer App。
+3. 投手建 campaign 按 `xxx_P{代理ID}` 命名。
+
 ## 服务端要建的条目
 
 Console → 上架包，新建一条：platform=`android`、bundleId=`com.pinehollow.minegrid5083`，

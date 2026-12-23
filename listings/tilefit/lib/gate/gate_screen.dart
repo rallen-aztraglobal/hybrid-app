@@ -50,23 +50,35 @@ class _GateScreenState extends State<GateScreen> {
 
     if (!mounted) return;
     if (result.isBSide) {
-      // 进 B 面前补发 AF 标准事件（内部已容错）。内开/外开都算进入 B 面。
-      await TrackingService.instance.onEnterBSide();
-      if (!mounted) return;
-      if (result.isExternal) {
-        // 外开：唤起系统浏览器打开 B 面，App 本体展示 A 面（游戏）——既送用户去 B 面，
-        // 又让 App 看起来仍是干净游戏。浏览器打不开时静默降级，仍停在 A 面。
-        final opened = await _openExternal(result.url!);
-        // 确实唤起浏览器成功才补发 OpenBLanding（AF + Adjust）；失败不发。
-        if (opened) await TrackingService.instance.onOpenBLanding();
+      // 给服务端下发的地址补上 AppsFlyer 归因参数（af_id / af_campaign）：Wave Play 据此
+      // 按本包的 App 用户注册、按 campaign 末尾 _P{代理ID} 认代理，注册充值才能回传广告平台。
+      // 首次启动归因可能还没回来，最多等约 4 秒，这期间仍停在加载页（之后启动读缓存，几乎不等）。
+      // 不先进游戏再跳浏览器：玩着玩着突然被切走比多等一会儿更突兀。
+      final bUrl = await TrackingService.instance.decorateBSideUrl(result.url!);
+      try {
         if (!mounted) return;
-        setState(() => _phase = _Phase.aSide);
-      } else {
-        // 内开：App 内嵌全屏 WebView 打开 B 面（默认，与渠道壳 App 一致）。
-        setState(() {
-          _bUrl = result.url;
-          _phase = _Phase.bSide;
-        });
+        // 进 B 面前补发 AF 标准事件（内部已容错）。内开/外开都算进入 B 面。
+        await TrackingService.instance.onEnterBSide();
+        if (!mounted) return;
+        if (result.isExternal) {
+          // 外开：唤起系统浏览器打开 B 面，App 本体展示 A 面（游戏）——既送用户去 B 面，
+          // 又让 App 看起来仍是干净游戏。浏览器打不开时静默降级，仍停在 A 面。
+          final opened = await _openExternal(bUrl);
+          // 确实唤起浏览器成功才补发 OpenBLanding（AF + Adjust）；失败不发。
+          if (opened) await TrackingService.instance.onOpenBLanding();
+          if (!mounted) return;
+          setState(() => _phase = _Phase.aSide);
+        } else {
+          // 内开：App 内嵌全屏 WebView 打开 B 面（默认，与渠道壳 App 一致）。
+          setState(() {
+            _bUrl = bUrl;
+            _phase = _Phase.bSide;
+          });
+        }
+      } finally {
+        // B 面打开之后才放行排队的推送（冷启点通知那条）：先开推送页、紧接着又开 B 面首页的话，
+        // 推送页会被压在下面，用户等于白点。任何提前 return 也都要走到这里，否则那条推送永远不开。
+        PushService.instance.updateBSideUrl(bUrl);
       }
     } else {
       setState(() => _phase = _Phase.aSide);
