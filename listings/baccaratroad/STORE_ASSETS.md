@@ -19,12 +19,12 @@
 
 ```bash
 cd listings/baccaratroad
-dart run tool/generate_icons.dart          # icon.png / icon_foreground.png / icon_background.png
+# 图标不在这里生成了，见下面「图案说明」。只有改了三张源图才需要跑这句：
 dart run flutter_launcher_icons            # 渲染成 Android 各档 mipmap 资源
 dart run tool/generate_store_assets.dart store/raw/shot-1.png store/raw/shot-2.png
 ```
 
-两个脚本都是纯几何绘制，不依赖字体，所以在任何机器上跑出来完全一致。
+`generate_store_assets.dart` 是纯几何绘制，不依赖字体，在任何机器上跑出来完全一致。
 
 ## 三条硬规矩（脚本里已处理，改脚本时别破坏）
 
@@ -40,7 +40,27 @@ dart run tool/generate_store_assets.dart store/raw/shot-1.png store/raw/shot-2.p
 
 ## 图案说明
 
-- **图标**：由 `tool/generate_icons.dart` 生成，`store/icon-512.png` 是它缩放来的。
+- **图标**（2026-12-23 换过）：用运营给的成品图 —— 金框、扑克牌、筹码、牌桌，
+  中间一个彩色旋涡。三张源图都从它来：
+
+  | 文件 | 怎么来的 |
+  | --- | --- |
+  | `icon.png` | 原图缩到 1024，整张。老设备的 legacy 图标 |
+  | `icon_background.png` | 1024 画布补黑，整张图缩到中心 **683px（66.7%）** 居中 |
+  | `icon_foreground.png` | 全透明 |
+  | `store/icon-512.png` | 原图缩到 512，不带 alpha（Play 自己加圆角遮罩） |
+
+  **683 这个数不能随便改。** 自适应图标的 108dp 画布只有中心 72dp 会被遮罩留下，
+  也就是 66.7%。这张图是按「一整块圆角方形图标」画的，信息全在外围（牌在上、
+  筹码在左右下角、牌桌在底部），直接铺满背景层的话，圆形启动器裁完**只剩中间
+  那个旋涡**，赌场元素一个不剩。缩进安全区再补黑边才能整张留下 —— 原图四角本来
+  就是黑的，接缝看不出来。
+
+  前景层留空是因为这张图拆不出干净的两层：主体和背景光效是融在一起的，硬拆会让
+  旋涡出现两次。代价是没有视差效果，不影响正确性。
+
+  原来那套圆圈图（大路路单）的生成脚本还在 `tool/generate_icons.dart`，已加
+  `--force` 守卫，顶部写了换图的来龙去脉。
 - **特色图**：左边三摞筹码（白 / 红 / 黑，和游戏里的面额配色一致），右边一张大路。
   画的就是这个 App 的全部内容 —— 下注，然后把结果记到路单上。App 名字里的
   「Road」指的就是右边那张图，所以它是主角。

@@ -1,6 +1,20 @@
+// 【已停用 —— 2026-12-23】
+//
+// 从这天起，本包的图标改用运营给的成品图（扑克牌 + 筹码 + 牌桌的那张），
+// 不再由这个脚本画。**跑它会把现在的图标覆盖回下面那套圆圈图**，
+// 所以加了 --force 守卫。
+//
+// 留着它不删，是因为下面那段「为什么不画扑克牌」的推理仍然值得看一眼：
+// 换图标这个决定是运营拍的，不是因为原来的理由不成立了。真要换回来，
+// 跑 `dart run tool/generate_icons.dart --force`，再跑 flutter_launcher_icons。
+//
+// 成品图的处理方式见 STORE_ASSETS.md「图案说明」。
+//
+// ────────────────────────────────────────────────────────
+//
 // 生成 Baccarat Road 的三张图标源图：
 //
-//   dart run tool/generate_icons.dart
+//   dart run tool/generate_icons.dart --force
 //   dart run flutter_launcher_icons
 //
 // 图案是**一小段大路**：左边一列蓝圈、右边一列红圈，正是路单上
@@ -36,7 +50,14 @@ const List<(int, int, bool)> kMarks = [
   (1, 2, true), // 庄
 ];
 
-void main() {
+void main(List<String> args) {
+  if (!args.contains('--force')) {
+    stderr.writeln(
+      '这个脚本已停用：本包图标自 2026-12-23 起改用运营给的成品图。\n'
+      '跑它会覆盖掉现在的图标。确实要回到圆圈图标就加 --force。',
+    );
+    exit(1);
+  }
   _write('icon_foreground.png', _art(transparent: true, artRatio: 0.56));
   _write('icon_background.png', _solid(kFelt));
   _write('icon.png', _art(transparent: false, artRatio: 0.64));
