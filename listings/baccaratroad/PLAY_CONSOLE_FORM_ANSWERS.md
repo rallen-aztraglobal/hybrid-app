@@ -101,13 +101,37 @@ Simulated Gambling 描述符，PEGI 可能到 18），最终以问卷返回为�
 
 ## 知识产权
 
+**⚠️ 待确认（2026-12-23 换图标之后）。** 换图标之前这一项是干净的，现在不是。
+
+App 内部那部分仍然成立：牌桌、筹码、卡牌、路单全部由代码绘制，Baccarat 本身
+是公有领域的传统纸牌游戏。有问题的是**图标** —— 现在用的是运营给的成品图，
+不是为这个项目画的，来源和版权归属都还没人说得清。
+
+中央那个蓝/绿/黄橙三色旋涡尤其要查。扑克牌、筹码、牌桌都是百家乐的东西，
+唯独这个主体图形跟百家乐没有任何关系，看着像是从别处搬来的现成标志。要是它
+属于某个在用的品牌，这一项勾 No 就是虚假申报 —— 而图标恰恰是审核员第一眼
+看到的东西。
+
+**查清来源之后**按下面两种情况之一填：
+
+### A. 图标是原创或已获授权
+
 选 **No third party intellectual property appears in my app**。
 
-> Baccarat is a traditional card game in the public domain. The app uses original
-> artwork drawn for this project (table, chips, cards and score boards are all
-> generated in code) plus standard Flutter/Material UI components. It contains no
-> third-party casino brand, no licensed characters, no copyrighted music and does
-> not represent any real casino or gambling operator.
+> Baccarat is a traditional card game in the public domain. The in-app artwork
+> (table, chips, cards and score boards) is generated in code for this project.
+> The launcher icon was produced for this app by its publisher. The app uses
+> standard Flutter/Material UI components, contains no third-party casino brand,
+> no licensed characters and no copyrighted music, and does not represent any
+> real casino or gambling operator.
+
+### B. 图标含第三方素材
+
+别勾 No，也别蒙混过去 —— 换一张图标，比填完再被下架省事得多。
+
+> 原来的英文写的是 "The app uses original artwork drawn for this project"。
+> 换图标之后这句整体不再准确，所以 A 里拆成了「App 内美术」和「图标」两句
+> 分开陈述。
 
 ## 是否按地理位置或语言改变行为
 
